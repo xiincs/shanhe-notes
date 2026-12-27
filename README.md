@@ -1,12 +1,59 @@
-# 山河笔记
+<div align="center">
 
-个人 Markdown 笔记库，支持双链、标签、公开阅读、RSS 和多设备同步。每个实例只有一位站长。朋友和其他自部署者共用同一发行版，各自运行服务和数据库，无需维护分支。项目代码使用 [MIT](LICENSE) 许可。
+<img src="public/brand-mark.svg" width="76" alt="山河笔记标识">
+
+# 山河笔记 · Shanhe Notes
+
+**用 Markdown 写作，在自己的服务器上保存，在多台设备间同步。**
+
+[![CI](https://github.com/xiincs/shanhe-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/xiincs/shanhe-notes/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/xiincs/shanhe-notes?label=release&color=2563eb)](https://github.com/xiincs/shanhe-notes/releases/latest)
+[![MIT](https://img.shields.io/badge/license-MIT-16835c)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.24%2B-007d9c?logo=go&logoColor=white)](server/go.mod)
+[![React](https://img.shields.io/badge/React-19-20232a?logo=react)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
+
+[快速体验](#本地预览) · [自部署](#在-linux-上独立部署) · [多端同步](#客户端和同步) · [版本说明](RELEASE.md) · [反馈问题](https://github.com/xiincs/shanhe-notes/issues)
+
+</div>
+
+![山河笔记 Windows 客户端，左侧是分层笔记本，右侧正在编辑带神经网络插图的复习笔记](docs/screenshots/editor.png)
+
+山河笔记是一款可自部署的个人笔记应用。一个实例对应一位站长和一个笔记库。你可以在电脑上整理资料，出门用手机查阅，也可以把选中的文章公开给读者，供他们通过 RSS 订阅。
+
+## 写作与整理
+
+| 场景 | 用法 |
+| --- | --- |
+| 边写边读 | 在正文中直接编辑 Markdown，用 <kbd>Ctrl</kbd> + <kbd>/</kbd> 切换源码与即时排版。支持表格、代码块、KaTeX 公式和 Mermaid 图表。 |
+| 整理笔记 | 按笔记本和标签分类，按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 搜索。输入 `[[笔记标题]]` 建立双向链接，在大纲中查找反向链接。 |
+| 控制公开范围 | 新笔记默认私密。私密内容自动保存，公开笔记需手动保存。访客只读公开内容，RSS 地址为 `/feed.xml`。 |
+| 迁移与备份 | 导入 Markdown 或 ZIP，导出笔记库。跨服务器迁移前，先同步设备上的待提交修改，再备份数据库。 |
+
+<details>
+<summary><strong>查看大纲、反向链接与键盘快捷键</strong></summary>
+
+![大纲侧栏展示当前笔记的章节与反向链接，正文包含快捷键和双链示例](docs/screenshots/outline.png)
+
+</details>
+
+## 选择使用方式
+
+| 入口 | 存储位置 | 离线能力 |
+| --- | --- | --- |
+| 网页或 PWA 的 `/admin` | 自己的服务器 | 在线同步，断网期间仅保留会话草稿 |
+| 浏览器的 `/local` | 当前浏览器 | 独立本机笔记库，不会自动上传 |
+| Windows 或 Android 客户端 | 设备本地，配对后与服务器同步 | 可离线编辑，联网后自动同步，发生冲突时保留私密副本 |
+
+首次体验只需 Go 和前端工具链。长期使用可按下方指南配置 HTTPS 和 MySQL。自部署使用站长口令，无需第三方账号或统一身份服务。
 
 ## 本地预览
 
-安装 Go 1.24+、Node.js 24 和 pnpm 12.4.2。在仓库根目录执行以下命令。
+安装 Go 1.24+、Node.js 24 和 pnpm 12.4.2。克隆仓库后执行以下命令。
 
 ~~~sh
+git clone https://github.com/xiincs/shanhe-notes.git
+cd shanhe-notes
 pnpm install --frozen-lockfile
 pnpm build
 pnpm test
@@ -108,10 +155,24 @@ pwsh -File native/build.ps1 -MakeNsis 'C:\Program Files (x86)\NSIS\makensis.exe'
 
 加 -WindowsOnly 可跳过 Android。默认使用本机调试签名，仅用于测试。正式 APK 用 -Keystore 指定自有签名库并在环境中提供 SHANHE_STORE_PASS，妥善备份签名库。把需要分发的安装包放入服务的 dist-native 目录，无安装包时 /download 显示暂未发布。不要将同一客户端数据目录用于不同站点。
 
+## 常见问题
+
+**为什么客户端没有下载包？** 本仓库发布源码。原生客户端的同步域名和 Android 白名单在构建时确定，请按上节为自己的站点构建。只需要在线同步时可直接使用浏览器或 PWA。
+
+**为什么换设备后找不到笔记？** 先确认两端登录的是同一站点，且当前打开的是站长笔记库。若笔记写在 `/local`，请先导出，再从在线笔记库导入。
+
+**配对页提示未配置 STATE_DIRECTORY 怎么办？** 检查服务是否使用仓库中的 [systemd 模板](deploy/shanhe-notes.service)，或为 Go 进程指定独占、可写的授权目录。重启后重新生成配对码。
+
 ## 维护
 
 - 使用有备份权限的独立账号运行 `mysqldump --single-transaction --hex-blob notes > notes.sql`，包含 notes_media 和 notes_meta。加密保存数据库、配置和签名库，定期在隔离环境演练恢复。可另从账号菜单导出 ZIP。丢失设备授权目录后需重新配对。
 - 升级前备份并记录当前 tag。检出新 tag，重新构建后端、Web 和原生端。停止服务，成套替换程序与 dist，重启后检查迁移、登录、访客权限和同步。回滚时恢复上一版程序及配套客户端，必要时恢复对应数据库备份。
 - 可选交互测试使用 Python、Playwright 和 Edge。在完成 Web 构建后执行 `python -m pip install playwright` 和 `python tests/interaction.py`。导航测试需保持构建和测试时的 VITE_ECOSYSTEM_URL 一致。脚本使用仓库示例和模拟接口。
+
+需要验证完整部署时，可在隔离的 Windows 工作站上运行 `python tests/standalone.py`。先执行 `pnpm build`，安装 Python 3.10+、Playwright 和 Edge，并将 mysqld、nginx 和 openssl 加入 PATH。脚本在回环地址启动临时 MySQL、Nginx 和 Go 服务，用自签名证书验证口令登录、自动保存、访客权限、PWA、配对和离线冲突。它使用设备版前端模拟两种客户端来源，不需要现有数据库或真实账号。
+
+## 参与项目
+
+欢迎通过 [Issues](https://github.com/xiincs/shanhe-notes/issues) 提交复现步骤、系统版本和脱敏截图。提交代码前请运行 `pnpm test` 和 `pnpm build`。安全问题请使用 [私密漏洞报告](https://github.com/xiincs/shanhe-notes/security/advisories/new)。
 
 参阅 [安全说明](SECURITY.md)、[第三方许可](THIRD_PARTY_NOTICES.md) 和 [版本说明](RELEASE.md)。

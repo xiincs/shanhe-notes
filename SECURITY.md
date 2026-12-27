@@ -14,4 +14,4 @@
 
 ## 漏洞报告
 
-请使用仓库 Security 页的 Report a vulnerability 私下报告，附版本、运行模式、影响范围及脱敏复现步骤。若该入口未启用，请在 Issues 仅请求维护者提供私密渠道，不要公开漏洞细节、笔记、口令、设备码或凭据。
+请通过 [Report a vulnerability](https://github.com/xiincs/shanhe-notes/security/advisories/new) 私下报告，附版本、运行模式、影响范围及脱敏复现步骤。若该入口未启用，请在 Issues 仅请求维护者提供私密渠道，不要公开漏洞细节、笔记、口令、设备码或凭据。
