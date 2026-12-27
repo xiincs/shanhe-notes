@@ -1,0 +1,140 @@
+.files-panel .rail-scroll {
+  display: flex;
+  flex-direction: column;
+}
+.files-panel nav {
+  flex: none;
+}
+.file-tree {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.file-tree .tree-heading {
+  gap: 2px;
+  margin-right: 2px;
+}
+.file-tree .tree-heading .mini {
+  margin-right: 0;
+  width: 25px;
+  height: 25px;
+}
+.note-row,
+.branch-label {
+  position: relative;
+  border-radius: 5px;
+}
+.volumes .branch-label {
+  padding-right: 4px;
+}
+.volumes .branch-label small {
+  padding-right: 5px;
+}
+.volumes :is(.under, .tree-more) {
+  display: none;
+  place-items: center;
+  flex: none;
+  width: 21px;
+  height: min(22px, var(--row));
+  margin: 0;
+  color: var(--muted);
+  border-radius: 4px;
+}
+.note-row .tree-more {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+}
+.volumes :is(.note-row, .branch-label):not(:has(.here)):is(:hover, :focus-within, [data-menu-open]) {
+  background: var(--hover);
+}
+.volumes .note-row .leaf:not(.here):hover {
+  background: transparent;
+}
+.volumes :is(.note-row, .branch-label):is(:hover, :focus-within, [data-menu-open]) :is(.tree-more, .under) {
+  display: grid;
+}
+.volumes .branch-label:is(:hover, :focus-within, [data-menu-open]) small {
+  display: none;
+}
+.note-row:is(:hover, :focus-within, [data-menu-open]) .leaf {
+  padding-right: 29px;
+}
+.volumes :is(.tree-more, .under):hover {
+  background: var(--hover);
+  color: var(--accent);
+}
+.file-tree :is([data-dragging], [data-cut]) {
+  opacity: 0.48;
+}
+.file-tree [data-cut] + .fold-region {
+  opacity: 0.62;
+}
+.tree-space {
+  flex: 1;
+  min-height: 34px;
+  margin-top: 4px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--muted);
+  padding-top: 6px;
+  border-radius: 5px;
+}
+.tree-space:has(span) {
+  outline: 1px dashed var(--line);
+  outline-offset: -1px;
+}
+.file-tree [data-drop='inside'] {
+  color: var(--accent);
+  background: var(--wash);
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+  border-radius: 5px;
+}
+.file-tree [data-drop='before']::before,
+.file-tree [data-drop='after']::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: 0 1px auto;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  z-index: 1;
+}
+.file-tree [data-drop='after']::after {
+  top: auto;
+  bottom: 0;
+}
+.tree-curtain {
+  z-index: 15;
+}
+.tree-dialog {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.tree-dialog p[role='alert'] {
+  color: var(--danger);
+}
+.tree-dialog .destinations [aria-current='true'] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.tree-dialog footer {
+  margin-top: 14px;
+}
+@media (pointer: coarse) {
+  .volumes :is(.note-row, .branch-label) .tree-more,
+  .volumes .branch-label .under {
+    display: grid;
+    width: 30px;
+    height: var(--row);
+  }
+  .volumes .branch-label small { display: none }
+  .volumes .note-row .leaf { padding-right: 36px }
+  .file-tree .tree-heading .mini { width: 31px; height: 31px }
+  .tree-dialog .destinations button { min-height: 40px }
+}

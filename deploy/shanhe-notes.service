@@ -1,0 +1,23 @@
+[Unit]
+Description=Shanhe Notes
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+User=shanhe-notes
+Group=shanhe-notes
+WorkingDirectory=/opt/shanhe-notes
+EnvironmentFile=/etc/shanhe-notes.env
+StateDirectory=shanhe-notes
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/shanhe-notes/shanhe-notes -addr 127.0.0.1:4191 -dist dist -downloads dist-native -seed empty
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

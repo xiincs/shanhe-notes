@@ -1,0 +1,224 @@
+.md-diagram {
+  overflow: auto;
+  text-align: center;
+  margin-block: 8px;
+}
+.md-diagram svg {
+  display: block;
+  margin-inline: auto;
+  height: auto;
+}
+.md-diagram pre {
+  text-align: left;
+}
+[data-theme='night'] .md-diagram svg {
+  background: white;
+  border-radius: 5px;
+}
+.notes-markdown {
+  font: var(--text-size) / var(--leading) var(--text-family);
+  overflow-wrap: anywhere;
+  text-spacing-trim: trim-start;
+}
+.notes-markdown > * {
+  margin: var(--block-gap, 0.55em) 0;
+}
+.notes-markdown > :first-child {
+  margin-top: 0;
+}
+.notes-markdown > :last-child {
+  margin-bottom: 0;
+}
+.notes-markdown :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 10px;
+  letter-spacing: -0.018em;
+  line-height: 1.4;
+  margin: 0.8em 0 0.4em;
+}
+.notes-markdown :is(h1, h2) {
+  padding-bottom: 0.12em;
+  border-bottom: 1px solid var(--rule);
+}
+.notes-markdown h1 {
+  font-size: 1.85em;
+}
+.notes-markdown h2 {
+  font-size: 1.46em;
+}
+.notes-markdown h3 {
+  font-size: 1.24em;
+}
+.notes-markdown h4 {
+  font-size: 1.08em;
+}
+.notes-markdown h5 {
+  font-size: 1.02em;
+}
+.notes-markdown h6 {
+  font-size: 0.98em;
+  color: var(--muted);
+}
+.notes-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.notes-markdown .md-anchor {
+  opacity: 0;
+  margin-left: 0.4em;
+  font-size: 0.7em;
+  text-decoration: none;
+}
+.notes-markdown :hover > .md-anchor,
+.notes-markdown .md-anchor:focus {
+  opacity: 1;
+}
+.notes-markdown :is(ul, ol) {
+  padding-left: 1.65em;
+}
+.notes-markdown li {
+  margin: 0.14em 0;
+}
+.notes-markdown li::marker {
+  color: var(--accent);
+}
+.notes-markdown .task-list-item {
+  list-style: none;
+}
+.notes-markdown input[type='checkbox'] {
+  margin-left: -1.5em;
+  accent-color: var(--accent);
+}
+.notes-markdown blockquote {
+  margin-inline: 0;
+  padding: 10px 16px;
+  color: var(--muted);
+  background: var(--paper);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+}
+.notes-markdown hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 1.5em 0;
+}
+.notes-markdown img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+  border-radius: 3px;
+}
+.md-figure {
+  margin-inline: 0;
+  text-align: center;
+}
+.notes-markdown figcaption {
+  font-size: 0.85em;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.notes-markdown code {
+  font: 0.9em/1.75 var(--mono);
+}
+.notes-markdown :not(pre) > code {
+  background: var(--hover);
+  color: var(--ink);
+  border-radius: 5px;
+  padding: 0.15em 0.35em;
+}
+.md-code {
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0d1117;
+  color: #e5eff2;
+  font-size: 15px;
+}
+.md-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #161b22;
+  color: #c6d9df;
+  padding: 4px 14px;
+  font-size: 13px;
+}
+.md-code-bar button {
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.md-code-bar button:hover {
+  background: #ffffff20;
+}
+.notes-markdown pre {
+  overflow: auto;
+  margin: 0;
+  padding: 12px 14px;
+  tab-size: 2;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal {
+  color: #edb9ff;
+}
+.hljs-string,
+.hljs-attr,
+.hljs-addition {
+  color: #a0e8c3;
+}
+.hljs-title,
+.hljs-built_in,
+.hljs-tag {
+  color: #93d6ff;
+}
+.hljs-number,
+.hljs-type,
+.hljs-variable {
+  color: #ffce94;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #9fb8c3;
+}
+.hljs-deletion {
+  color: #ffaca8;
+}
+.md-table,
+.notes-markdown .katex-display {
+  overflow: auto;
+}
+.md-table {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.9em;
+}
+.md-table table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.md-table :is(th, td) {
+  padding: 6px 12px;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+  min-width: 6em;
+}
+.md-table th {
+  background: var(--paper);
+}
+.md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.notes-markdown .katex-display {
+  padding: 8px 0;
+}
+@media (max-width: 600px) {
+  .notes-markdown blockquote {
+    padding: 10px 13px;
+  }
+  .md-table :is(th, td) {
+    padding: 8px;
+  }
+  .md-code {
+    font-size: 14px;
+  }
+}

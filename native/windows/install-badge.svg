@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="badge" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#3977fa"/>
+      <stop offset="1" stop-color="#153cbd"/>
+    </linearGradient>
+  </defs>
+  <rect x="29" y="29" width="35" height="35" rx="11" fill="white"/>
+  <rect x="31" y="31" width="33" height="33" rx="10" fill="url(#badge)"/>
+  <path d="M47.5 37V50 M41.5 44L47.5 50 53.5 44 M38 52V56H57V52"
+        fill="none" stroke="white" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

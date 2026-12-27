@@ -1,0 +1,121 @@
+/* Enabled by the touch breakpoint in Desk. Keep desktop density rules independent. */
+@media screen {
+  .desk[data-phone] {
+    --status: 48px;
+    --bar: 48px;
+  }
+  [data-phone] .pagebar {
+    height: var(--bar);
+    gap: 0;
+    padding-inline: 4px;
+  }
+  [data-phone] .pagebar .mini,
+  [data-phone] .phone-mode,
+  [data-phone] .account .mini {
+    width: 44px;
+    height: 44px;
+    flex: none;
+  }
+  [data-phone] .pagebar .history,
+  [data-phone] .crumb .file-extension,
+  [data-phone] .crumb > span:not(:last-child),
+  [data-phone] .crumb svg,
+  [data-phone] .colophon :is(.count, .privacy, .spacer) {
+    display: none;
+  }
+  [data-phone] .crumb {
+    margin-inline: 4px;
+    font-size: 15px;
+  }
+  [data-phone] .file-name {
+    width: 100%;
+    min-width: 0;
+  }
+  [data-phone] .phone-mode {
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  [data-phone] .phone-save[data-attention] {
+    color: var(--rust);
+  }
+  [data-phone] .colophon {
+    gap: 0;
+    padding: 0 4px env(safe-area-inset-bottom);
+    min-height: calc(var(--status) + env(safe-area-inset-bottom));
+    white-space: nowrap;
+  }
+  [data-phone] .touch-edit {
+    display: contents;
+  }
+  [data-phone] .colophon button:not(.privacy) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 8px;
+  }
+  [data-phone] .colophon svg {
+    width: 19px;
+    height: 19px;
+  }
+  [data-phone] .colophon button:active,
+  [data-phone] .pagebar button:active {
+    background: var(--wash);
+  }
+  [data-phone] .menu.insert {
+    bottom: calc(var(--status) + env(safe-area-inset-bottom) + 4px);
+  }
+  [data-phone] .menu:is(.properties, .appearance) {
+    top: var(--bar);
+  }
+  [data-phone] .menu .action {
+    min-height: 44px;
+  }
+  [data-phone] .properties small {
+    overflow-wrap: anywhere;
+  }
+  [data-phone] .reading-room:not(.compare) .manuscript {
+    padding-top: 14px;
+  }
+  [data-phone] .byline {
+    padding-bottom: 6px;
+  }
+  [data-phone] .menu.account {
+    inset: auto 0 0;
+    margin-inline: auto;
+    width: min(100%, 540px);
+    max-height: 86dvh;
+    overscroll-behavior: contain;
+    border-radius: 18px 18px 0 0;
+    padding: 4px 14px calc(12px + env(safe-area-inset-bottom));
+    font-size: 15px;
+  }
+  [data-phone] .account header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 8px;
+    font-weight: 600;
+  }
+  [data-phone] .account .action [role='status'] {
+    margin-left: auto;
+    max-width: 55%;
+    text-align: right;
+    overflow-wrap: anywhere;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  [data-phone] .account p {
+    margin: 6px 9px;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  [data-phone] .account .sign-out {
+    color: var(--danger);
+  }
+}

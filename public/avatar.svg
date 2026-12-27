@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+  <defs>
+    <linearGradient id="sky" x2=".7" y2="1">
+      <stop stop-color="#f5f8ff"/><stop offset="1" stop-color="#a3bddc"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="40" cy="40" r="40"/></clipPath>
+  </defs>
+  <g clip-path="url(#disc)">
+    <path fill="url(#sky)" d="M0 0h80v80H0z"/>
+    <g fill="#506c90">
+      <circle cx="40" cy="30" r="14"/>
+      <path d="M9 80a31 31 0 0 1 62 0z"/>
+    </g>
+  </g>
+</svg>

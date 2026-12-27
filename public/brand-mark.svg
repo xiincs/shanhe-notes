@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2=".8">
+      <stop stop-color="#895cef"/>
+      <stop offset=".46" stop-color="#4667ef"/>
+      <stop offset=".7" stop-color="#24abec"/>
+      <stop offset="1" stop-color="#5162e8"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#glass)" transform="translate(32 31)">
+    <path id="loop" d="M-2-8-12-18a5.657 5.657 0 1 0-8 8l8 8h-12l-2-2a14.142 14.142 0 1 1 20-20l4 4Z"/>
+    <use href="#loop" transform="rotate(90)"/>
+    <path d="M2 8 11 17C17 23 25 15 19 9L12 2H24l2 2C40 18 20 34 5 19Q2 16 2 12Z"/>
+    <path d="M-8 2-18 12a5.657 5.657 0 1 0 8 8l8-8v12l-2 2a14.142 14.142 0 1 1-20-20l4-4Z"/>
+    <path d="M-2 12Q-2 23 9 25L6 33Q-8 30-10 20Z"/>
+  </g>
+</svg>

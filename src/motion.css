@@ -1,0 +1,186 @@
+/* Animate changes of context, never the glyphs under a moving caret. */
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+    scale: 0.988;
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-22px);
+    opacity: 0;
+  }
+}
+@keyframes margin-in {
+  from {
+    transform: translateX(10px);
+    opacity: 0;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes committed {
+  from {
+    transform: scale(0.75);
+    opacity: 0.2;
+  }
+  65% {
+    transform: scale(1.1);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin {
+    animation: spin 0.75s linear infinite;
+  }
+  .rail-tabs::after {
+    transition: left 180ms var(--ease);
+  }
+  .rail-panel {
+    transition: transform 180ms var(--ease), opacity 140ms ease, visibility 0s;
+  }
+  .rail-panel[inert] {
+    transition-delay: 0s, 0s, 180ms;
+  }
+  .files-panel[inert] {
+    transform: translateX(-12px);
+  }
+  .contents-panel[inert] {
+    transform: translateX(12px);
+  }
+  .fold-region {
+    transition:
+      grid-template-rows 180ms var(--ease),
+      opacity 150ms var(--ease);
+  }
+  .fold-region > :is(.outline-children, .leaves) {
+    transition: transform 180ms var(--ease);
+  }
+  .fold-region[data-fold='true'] > :is(.outline-children, .leaves) {
+    transform: translateY(-3px);
+  }
+  .outline-row .disclosure svg,
+  .branch-label button[aria-expanded] svg {
+    transform-origin: center;
+    transition: transform 180ms var(--ease);
+  }
+  .mini svg,
+  .rail-create svg,
+  .quick svg,
+  .action svg {
+    transition:
+      transform 0.15s var(--ease),
+      color 0.15s,
+      fill 0.15s;
+  }
+  .mini:active svg,
+  .quick:active svg,
+  .action:active svg,
+  .rail-create button:active svg {
+    transform: scale(0.86);
+  }
+  .mini.lit svg,
+  .saved-icon {
+    animation: committed 0.22s var(--ease);
+  }
+  .curtain.dim,
+  .search-scrim,
+  .toc-dismiss {
+    animation: appear 0.15s;
+  }
+  body:not(:has(.window-controls)) :is(.manuscript, .index-page) {
+    animation: appear 0.13s ease-out;
+  }
+  .reference {
+    animation: margin-in 0.2s var(--ease);
+  }
+  .reference-scroll,
+  .toast,
+  .dialog,
+  .float-tools {
+    animation: pop-in 0.17s var(--ease);
+  }
+  .menu,
+  .search-panel {
+    animation: menu-in 0.16s var(--ease);
+    transform-origin: top;
+  }
+  .menu.insert,
+  .menu.account {
+    transform-origin: bottom;
+  }
+  .outline-row,
+  .outline-lines button {
+    transition:
+      color 0.15s,
+      background-color 0.16s;
+  }
+  .index-row,
+  .leaf,
+  .rail nav button {
+    transition:
+      background-color 0.14s,
+      color 0.14s;
+  }
+}
+@media (min-width: 920px) and (prefers-reduced-motion: no-preference) {
+  .rail {
+    transition:
+      width 0.2s var(--ease),
+      opacity 0.14s,
+      visibility 0.2s;
+  }
+  .folded .rail,
+  .zen .rail {
+    opacity: 0;
+  }
+}
+@media (max-width: 919px) and (prefers-reduced-motion: no-preference) {
+  .mobile-tree .rail {
+    animation: drawer-in 0.2s var(--ease);
+  }
+}
+
+.note-loading {
+  display: grid;
+  place-items: center;
+}
+.leaflet { position: relative }
+.note-progress {
+  position: absolute;
+  top: calc(var(--bar) + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 3;
+}
+.note-progress .loader-mark { width: 24px }
+.note-progress .note-loading {
+  padding: 8px;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .note-loading { animation: appear 160ms 160ms backwards }
+}
+
+body:has(.window-controls) :is(.empty-page, .manuscript) > .note-loading,
+body:has(.window-controls) :is(.empty-page, .manuscript) > .note-loading .loader-mark {
+  animation: none;
+}

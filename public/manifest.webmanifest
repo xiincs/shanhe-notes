@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "山河笔记",
+  "short_name": "山河笔记",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src": "/notes-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/notes-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ],
+  "shortcuts": [
+    {"name":"本机笔记库","url":"/local"},
+    {"name":"新建笔记","url":"/admin?new=1"},
+    {"name":"阅读笔记","url":"/"},
+    {"name":"下载客户端","url":"/download"}
+  ]
+}

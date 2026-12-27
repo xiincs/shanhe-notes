@@ -1,0 +1,6 @@
+<resources>
+    <style name="Launch" parent="LaunchBase">
+        <item name="android:windowSplashScreenBackground">#0d1224</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_motion</item>
+    </style>
+</resources>

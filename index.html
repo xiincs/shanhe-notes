@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <meta name="description" content="山河笔记 · Markdown 编辑、笔记本与双向链接。" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/brand.svg" type="image/svg+xml" />
+    <link rel="alternate" type="application/rss+xml" title="山河笔记" href="/feed.xml" />
+    <title>山河笔记</title>
+    <script>
+      try {
+        if (localStorage.getItem('shanhe-notes-theme') === 'night') {
+          document.documentElement.dataset.theme = 'night'
+          document.querySelector('meta[name="theme-color"]').content = '#161b23'
+        }
+      } catch {}
+    </script>
+    <link rel="preload" href="/brand-mark.svg" as="image" />
+    <style>
+      html {
+        background: #fff;
+        --loader-bg: #f3f7fc;
+        --loader-muted: #b6c9e1;
+        --loader-bright: #1d64b0;
+      }
+      html[data-theme="night"] {
+        background: #161b23;
+        --loader-bg: #081324;
+        --loader-muted: #2b4a75;
+        --loader-bright: #8ecaff;
+      }
+      .boot[hidden] { display: none }
+      .boot {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        background: var(--loader-bg);
+      }
+      /* Shared with in-app waits so the mark is available before React mounts. */
+      .loader-mark {
+        display: block;
+        width: 36px;
+        aspect-ratio: 1;
+        background: linear-gradient(125deg, var(--loader-muted) 25%, var(--loader-bright) 48%, var(--loader-muted) 70%)
+          100% / 250% 100%;
+        -webkit-mask: url('/brand-mark.svg') center / contain no-repeat;
+        mask: url('/brand-mark.svg') center / contain no-repeat;
+        animation: loader-sweep 2.2s ease-in-out infinite alternate;
+      }
+      .boot .loader-mark { width: 48px; animation-delay: -.48s }
+      @keyframes loader-sweep { to { background-position: 0 } }
+      @media (prefers-reduced-motion: reduce) {
+        .loader-mark { animation: none; background-position: 45% 0 }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot" class="boot" role="status" aria-label="正在打开山河笔记">
+      <span class="loader-mark" aria-hidden="true"></span>
+    </div>
+    <script>
+      if ('%MODE%' === 'device') document.getElementById('boot').hidden = true
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

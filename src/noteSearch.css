@@ -1,0 +1,145 @@
+.writer .cm-editor .cm-panels-bottom:has(.note-find) {
+  container-type: inline-size;
+  background: transparent;
+  border: none;
+  padding: 8px 10px 12px;
+  pointer-events: none;
+}
+.writer .cm-panel.cm-search.note-find {
+  pointer-events: auto;
+  max-width: 660px;
+  margin: auto;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font: 13px/1.4 var(--sans);
+}
+.note-find .find-row,
+.note-find .find-options,
+.note-find .find-field {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.note-find .find-row + .find-row {
+  margin-top: 7px;
+}
+.note-find .find-field {
+  flex: 1;
+  min-width: 0;
+  gap: 7px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 8px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.note-find .find-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--wash);
+  background: var(--card);
+}
+.note-find .find-field:has([aria-invalid=true]) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.note-find output {
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.writer .cm-panel.note-find input,
+.writer .cm-panel.note-find button {
+  margin: 0;
+  height: 32px;
+}
+.writer .cm-panel.note-find input {
+  flex: 1;
+  width: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.writer .cm-panel.note-find button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  padding: 0 7px;
+  min-width: 30px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.note-find svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.note-find .find-options {
+  border-right: 1px solid var(--rule);
+  margin-right: 2px;
+  padding-right: 4px;
+  color: var(--muted);
+}
+.writer .note-find button[name=regexp] {
+  font: 600 15px var(--mono);
+}
+.writer .note-find button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.writer .note-find button:is([aria-pressed=true], [aria-expanded=true], [name=replaceOne]) {
+  color: var(--accent);
+  background: var(--wash);
+}
+.note-find [aria-expanded=true] svg {
+  transform: rotate(180deg);
+}
+.writer .cm-editor .cm-searchMatch {
+  background: color-mix(in srgb, #f7bf36 35%, transparent);
+  border-radius: 2px;
+}
+.writer .cm-editor .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  outline: 1px solid var(--accent);
+}
+@container (max-width: 535px) {
+  .note-find .find-row:first-child {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+  .note-find .find-row:first-child .find-field {
+    flex-basis: calc(100% - 44px);
+  }
+  .note-find [name=dismiss] {
+    order: 0;
+  }
+  .note-find .find-row:first-child > :is(.find-options, button:not([name=dismiss])) {
+    order: 1;
+  }
+  .note-find .find-options {
+    margin-right: auto;
+    border: none;
+    padding: 0;
+  }
+  .writer .cm-panel.note-find button {
+    padding-inline: 5px;
+  }
+  .writer .cm-panel.note-find input {
+    font-size: 16px;
+  }
+}
+.writer .cm-editor .cm-cursor {
+  border-left-color: var(--accent);
+}
+.writer .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 20%, var(--card));
+}

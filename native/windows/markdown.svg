@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="5" x2="0" y2="59" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f2f5fc"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="40" y1="5" x2="53" y2="18" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ece6ff"/>
+      <stop offset="1" stop-color="#cfe9ff"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="14" y1="31" x2="50" y2="50" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#895cef"/>
+      <stop offset=".46" stop-color="#4667ef"/>
+      <stop offset=".74" stop-color="#24abec"/>
+      <stop offset="1" stop-color="#5162e8"/>
+    </linearGradient>
+  </defs>
+  <path d="M16 5H40L53 18V54.5A4.5 4.5 0 0 1 48.5 59H15.5A4.5 4.5 0 0 1 11 54.5V9.5A4.5 4.5 0 0 1 15.5 5Z" fill="url(#paper)" stroke="#aab4c9" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M40 5L53 18H44.5A4.5 4.5 0 0 1 40 13.5Z" fill="url(#fold)" stroke="#aab4c9" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="none" stroke="url(#ink)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 49V35L23 43L30 35V49"/>
+    <path d="M43 31.5V47.5"/>
+    <path d="M38.5 43L43 47.5L47.5 43"/>
+  </g>
+</svg>
