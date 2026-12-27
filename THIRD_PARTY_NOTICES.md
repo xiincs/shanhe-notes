@@ -10,6 +10,6 @@
 | edwards25519 | [BSD 3-Clause](https://github.com/FiloSottile/edwards25519/tree/v1.1.0)，未修改 |
 | Windows WebView2 | 使用自备的 Microsoft.Web.WebView2 NuGet 包，构建时复制其 LICENSE.txt 和 NOTICE.txt。发布前核对所用 SDK 的分发条款 |
 
-## 发布前素材核对
+## 项目素材
 
-public 下的 hero.webp、prism.webp、头像、标识、字标、网络与山脊图案、加载动画及原生安装器 SVG 和 Android 矢量资源需由维护者确认原创或取得再分发许可，未核清前不得据本说明推定已获授权。brand.svg 和两张 PWA PNG 图标由 scripts/client-icons.mjs 从 brand-mark.svg 生成，沿用源图授权。发布二进制时需同时保留 Go 依赖的许可和来源信息。
+维护者已确认仓库内的插画、标识、截图与客户端图形资源可随项目公开分发。brand.svg 和两张 PWA PNG 图标由 scripts/client-icons.mjs 从 brand-mark.svg 生成，沿用源图授权。发布二进制时需同时保留 Go 依赖的许可和来源信息。

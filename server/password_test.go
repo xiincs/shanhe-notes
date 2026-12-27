@@ -22,6 +22,7 @@ func setupOwner(t *testing.T) {
 	salt := []byte(token(12))
 	t.Setenv("NOTES_OWNER_PASSWORD_HASH", fmt.Sprintf("%s%x:%x", hashPrefix, salt, derive("owner", salt)))
 }
+
 func TestProductionConfig(t *testing.T) {
 	setupOwner(t)
 	for _, url := range []string{"", "http://notes.example.org", testSite + "/admin", testSite + "?a=b"} {
@@ -42,6 +43,7 @@ func TestProductionConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestStandaloneFlow(t *testing.T) {
 	setupOwner(t)
 	t.Setenv("SSO_FLOW_KEY", token(32))
@@ -78,7 +80,7 @@ func TestStandaloneFlow(t *testing.T) {
 		t.Fatal(me)
 	}
 	pair := func() *httptest.ResponseRecorder { return doRequest(t, h, "POST", "/api/v1/pair", "", origin, c) }
-	if pair().Code != 503 {
+	if denied := pair(); denied.Code != 503 || !strings.Contains(denied.Body.String(), "STATE_DIRECTORY") {
 		t.Fatal("state directory")
 	}
 	t.Setenv("STATE_DIRECTORY", t.TempDir())
@@ -104,10 +106,24 @@ func TestStandaloneFlow(t *testing.T) {
 			t.Fatal(i)
 		}
 	}
-	if doRequest(t, h, "POST", password, `{"password":"owner"}`, origin).Code != 429 {
+	denied := doRequest(t, h, "POST", password, `{"password":"owner"}`, origin)
+	if denied.Code != 429 || denied.Header().Get("Retry-After") == "" {
 		t.Fatal("IP rate limit")
 	}
+	// Requests from another client behind the same loopback proxy are independent.
+	other := map[string]string{"Origin": testSite, "X-Real-IP": "192.0.2.2"}
+	if doRequest(t, h, "POST", password, "{}", other).Code != 401 {
+		t.Fatal("different client rate limited")
+	}
+	expired := time.Now().Add(-91 * 24 * time.Hour)
+	if err := os.Chtimes(s.grantPath(session.Session), expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	if doRequest(t, h, "GET", "/api/v1/device/me", "", dev).Code != 401 {
+		t.Fatal("expired device")
+	}
 }
+
 func TestGlobalBackoff(t *testing.T) {
 	var l loginLimiter
 	now := time.Now()
@@ -122,6 +138,7 @@ func TestGlobalBackoff(t *testing.T) {
 		t.Fatal("global backoff")
 	}
 }
+
 func TestSSOCompatibility(t *testing.T) {
 	t.Setenv("NOTES_AUTH", "")
 	t.Setenv("NOTES_CARD_NUMBER", "")
@@ -174,9 +191,61 @@ func TestSSOCompatibility(t *testing.T) {
 	if !owner() {
 		t.Fatal("owner")
 	}
+	t.Setenv("STATE_DIRECTORY", t.TempDir())
+	pair := doRequest(t, h, "POST", "/api/v1/pair", "", map[string]string{"Origin": testSite}, r.Result().Cookies()...)
+	headers := map[string]string{"Origin": "https://appassets.androidplatform.net"}
+	grant := doRequest(t, h, "POST", "/api/v1/device/exchange", pair.Body.String(), headers)
+	var session struct{ Session string }
+	if grant.Code != 200 || json.Unmarshal(grant.Body.Bytes(), &session) != nil || session.Session == "" {
+		t.Fatal("SSO pairing")
+	}
+	headers["Authorization"] = "Bearer " + session.Session
+	device := func() *httptest.ResponseRecorder { return doRequest(t, h, "GET", "/api/v1/device/me", "", headers) }
+	if rec := device(); rec.Code != 200 || !strings.Contains(rec.Body.String(), "No.001") {
+		t.Fatal("SSO device card")
+	}
 	status = "disabled"
 	clear(a.activeCache)
 	if owner() {
 		t.Fatal("disabled")
+	}
+	if device().Code != 403 {
+		t.Fatal("disabled device")
+	}
+}
+
+func TestModeIsolation(t *testing.T) {
+	t.Setenv("NOTES_AUTH", "")
+	t.Setenv("NOTES_CARD_NUMBER", "")
+	if _, err := newAuth("", "0.0.0.0:4191"); err == nil {
+		t.Fatal("public local mode")
+	}
+	a, err := newAuth("", "127.0.0.1:4191")
+	if err != nil || a.card != "No.002" || a.mode != "local" {
+		t.Fatal("local defaults")
+	}
+	s := &server{auth: a}
+	s.routes()
+	if doRequest(t, s.handler(), "POST", "/api/v1/auth/password", "{}", map[string]string{"Origin": testOrigin}).Code != 403 {
+		t.Fatal("standalone password accepted in local mode")
+	}
+	setupOwner(t)
+	a, err = newAuth(testSite, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.auth = a
+	a.client = nil
+	if doRequest(t, s.handler(), "POST", "/api/v1/auth/local", "{}", map[string]string{"Origin": testSite}).Code != 403 {
+		t.Fatal("local endpoint available")
+	}
+	if doRequest(t, s.handler(), "GET", "/api/v1/auth/callback", "", nil).Code != 400 {
+		t.Fatal("SSO callback available")
+	}
+	for _, value := range []string{"", hashPrefix, hashPrefix + strings.Repeat("0", 32) + ":" + strings.Repeat("g", 64)} {
+		t.Setenv("NOTES_OWNER_PASSWORD_HASH", value)
+		if _, err := newAuth(testSite, ""); err == nil {
+			t.Fatal("malformed hash accepted")
+		}
 	}
 }
