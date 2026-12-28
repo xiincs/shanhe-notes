@@ -125,6 +125,18 @@
   border-radius: 4px;
   padding: 1px 3px;
 }
+/* JetBrains Mono also uses contextual alternates for operator sequences. */
+.desk .writer.raw .cm-scroller,
+.desk .writer .cm-content,
+.desk .writer .ink-code,
+.desk .writer .ink-code-row,
+.desk .edit-block textarea,
+body .notes-markdown pre,
+body .notes-markdown code,
+.desk .writer .ink-image-source {
+  font-variant-ligatures: none;
+  font-feature-settings: 'liga' 0, 'calt' 0, 'clig' 0, 'dlig' 0;
+}
 .ink-link,
 .ink-wiki,
 .ink-number {

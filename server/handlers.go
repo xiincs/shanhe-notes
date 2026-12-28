@@ -22,12 +22,13 @@ import (
 const maxMediaBytes = 8 << 20
 
 type server struct {
-	store     store
-	auth      *auth
-	dist      string
-	baseURL   string
-	downloads string
-	mux       *http.ServeMux
+	shareAttempts loginLimiter
+	store         store
+	auth          *auth
+	dist          string
+	baseURL       string
+	downloads     string
+	mux           *http.ServeMux
 }
 
 func jsonResponse(w http.ResponseWriter, status int, data any) {
@@ -66,6 +67,10 @@ func (s *server) handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		path := r.URL.Path
+		if strings.HasPrefix(path, "/share/") || strings.HasPrefix(path, "/api/v1/shares/") {
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
 		if strings.HasPrefix(path, "/api/v1/device/") {
 			s.deviceRequest(w, r)
 			return
@@ -105,6 +110,12 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/v1/admin/notes/move", s.adminMove)
 	m.HandleFunc("PUT /api/v1/admin/notes/{id}", s.adminUpdate)
 	m.HandleFunc("DELETE /api/v1/admin/notes/{id}", s.adminDelete)
+	m.HandleFunc("GET /api/v1/admin/notes/{id}/share", s.adminShare)
+	m.HandleFunc("PUT /api/v1/admin/notes/{id}/share", s.adminShare)
+	m.HandleFunc("DELETE /api/v1/admin/notes/{id}/share", s.adminShare)
+	m.HandleFunc("GET /api/v1/shares/{token}", s.sharedNote)
+	m.HandleFunc("POST /api/v1/shares/{token}", s.sharedNote)
+	m.HandleFunc("GET /api/v1/shares/{token}/media/{name}", s.sharedNote)
 	m.HandleFunc("POST /api/v1/admin/media", s.adminMedia)
 	m.HandleFunc("GET /media/{name}", s.media)
 	m.HandleFunc("GET /downloads/{name}", s.downloadFile)
@@ -148,6 +159,9 @@ func (s *server) listNotes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		n.Body = ""
+		if !owner {
+			n.Shared = false
+		}
 		list = append(list, n)
 	}
 	sortNotes(list, r.URL.Query().Get("sort"))
@@ -188,6 +202,9 @@ func (s *server) getNote(w http.ResponseWriter, r *http.Request) {
 		Backlinks: backlinks(*target, all, canSeeNote),
 	}
 	detail.Body = processWikiLinks(target.Body, noteMetaMap(all), canSeeMeta)
+	if !owner {
+		detail.Shared = false
+	}
 	jsonResponse(w, http.StatusOK, detail)
 }
 
@@ -376,7 +393,56 @@ func imageExtension(data []byte) (string, error) {
 		}
 		return "webp", nil
 	}
-	return "", errors.New("仅支持 JPG、PNG 或 WebP 图片")
+	if validSVG(data) {
+		return "svg", nil
+	}
+	return "", errors.New("仅支持 JPG、PNG、WebP 或不含脚本的 SVG 图片")
+}
+
+// Validate XML without ever re-encoding it. The response is also sandboxed
+// for direct navigation, where the browser is outside the <img> context.
+func validSVG(data []byte) bool {
+	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
+	depth, root := 0, false
+	for {
+		t, err := d.Token()
+		if err != nil {
+			return err == io.EOF && root && depth == 0
+		}
+		switch v := t.(type) {
+		case xml.StartElement:
+			if depth == 0 {
+				if root || v.Name.Local != "svg" || v.Name.Space != "http://www.w3.org/2000/svg" {
+					return false
+				}
+				root = true
+			}
+			depth++
+			if depth > 256 || strings.EqualFold(v.Name.Local, "script") {
+				return false
+			}
+			for _, a := range v.Attr {
+				key := strings.ToLower(a.Name.Local)
+				if strings.HasPrefix(key, "on") || (key == "href" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Value)), "javascript:")) {
+					return false
+				}
+			}
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if depth == 0 && len(bytes.TrimSpace(v)) > 0 {
+				return false
+			}
+		case xml.Directive:
+			if root || !bytes.HasPrefix(v, []byte("DOCTYPE svg")) || bytes.Contains(v, []byte("[")) {
+				return false
+			}
+		case xml.ProcInst:
+			if v.Target != "xml" || root {
+				return false
+			}
+		}
+	}
 }
 
 func (s *server) adminMedia(w http.ResponseWriter, r *http.Request) {
@@ -435,6 +501,10 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.serveMedia(w, r, name)
+}
+
+func (s *server) serveMedia(w http.ResponseWriter, r *http.Request, name string) {
 	data, mime, ok, err := s.store.readMedia(name)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "读取图片失败")
@@ -443,6 +513,9 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.NotFound(w, r)
 		return
+	}
+	if mime == mediaMime["svg"] {
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; frame-ancestors 'none'")
 	}
 	w.Header().Set("Content-Type", mime)
 	_, _ = w.Write(data)

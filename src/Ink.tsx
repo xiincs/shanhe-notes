@@ -2,6 +2,7 @@ import type { SVGProps } from 'react'
 
 // Drawn on a 24-unit grid. Short terminal strokes echo the folded page motif.
 const paths = {
+  share: 'M8 11l8-5M8 13l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   bold: 'M6 4h7a4 4 0 0 1 0 8H6zM6 12h8a4 4 0 0 1 0 8H6z',
   italic: 'M10 4h9M5 20h9M14.5 4l-5 16',
   underline: 'M6 4v7a6 6 0 0 0 12 0V4M4 21h16',

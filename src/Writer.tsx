@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { EditorView, drawSelection, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { EditorState, Compartment } from '@codemirror/state'
 import { markdownLanguage, markdown, markdownKeymap } from '@codemirror/lang-markdown'
-import { live, skipParagraphGaps } from './Live'
+import { live, sectionAnchor, skipParagraphGaps } from './Live'
 import { codeEditing, fenceAt } from './codeEditing'
 import { clipboardMarkdown } from './clipboard'
+import { isImage, isSvg } from './image'
 import { undo, redo, history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands'
 import { noteSearch } from './noteSearch'
 import { openSearchPanel, closeSearchPanel, searchKeymap } from '@codemirror/search'
@@ -119,6 +120,11 @@ export default function Writer({
             paste(event, editor) {
               const data = event.clipboardData
               const { state } = editor
+              const file = data?.files[0]
+              if (file && isSvg(file) && !state.readOnly) {
+                callbacks.current.onImage(file)
+                return true
+              }
               if (data && !state.readOnly && !state.selection.ranges.some(range => fenceAt(state, range.from))) {
                 const markdown = clipboardMarkdown(data)
                 if (markdown) {
@@ -130,8 +136,7 @@ export default function Writer({
                   return true
                 }
               }
-              const file = event.clipboardData?.files[0]
-              if (file?.type.startsWith('image/')) {
+              if (file && isImage(file) && !state.readOnly) {
                 callbacks.current.onImage(file)
                 return true
               }
@@ -235,7 +240,7 @@ export default function Writer({
         return view.state.doc.lineAt(block.from).number
       },
       jump(line) {
-        const anchor = view.state.doc.line(Math.min(line, view.state.doc.lines)).from
+        const anchor = sectionAnchor(view, view.state.doc.line(Math.min(line, view.state.doc.lines)).from)
         view.dispatch({
           selection: { anchor },
           effects: EditorView.scrollIntoView(anchor, { y: 'start', yMargin: 20 }),

@@ -1,7 +1,6 @@
-import { localFiles } from './mode'
-import { api, type Note } from './data'
-import { prepareImage } from './image'
-import { cloud, device } from './mode'
+import { api, webApi, ApiError, type Note, type NoteInput } from './data'
+import { isSvg, prepareImage, prepareSvg, svgType } from './image'
+import { cloud, device, localFiles, packaged } from './mode'
 import { validPath } from './Volumes'
 import { zipSync, unzipSync, strToU8, type Zippable } from 'fflate'
 
@@ -51,9 +50,11 @@ export async function exportText(title: string, body: string) {
   await saveFile(name, new Blob([body]), await chooseFile(name))
 }
 export async function storeImage(file: File) {
-  if (localFiles) return (await import('./localFolder')).storeAsset(file)
+  if (localFiles) return (await import('./localFolder')).storeAsset(
+    isSvg(file) ? await prepareSvg(file, 24 * 1024 * 1024) : file,
+  )
   const preserve =
-    device && file.size <= 8 * 1024 * 1024 && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type)
+    device && !isSvg(file) && file.size <= 8 * 1024 * 1024 && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type)
   if (preserve) {
     // Keep the original bytes for local diagrams, including small text.
     const bitmap = await createImageBitmap(file)
@@ -68,6 +69,43 @@ export async function storeImage(file: File) {
 
 type DocumentFile = { title: string; body: string; path: string; tags: string[]; pinned: boolean }
 type Info = Omit<DocumentFile, 'body'> & { file: string }
+
+// Explicit one-way copy only. Local editor saves still use the device/file API.
+export async function uploadPrivateCopy(source: Pick<NoteInput, 'title' | 'body' | 'tags'>) {
+  if (!device || cloud || !source.title.trim()) throw new Error('请先填写文件名')
+  const { remote } = await import('./sync')
+  const send = <T,>(path: string, body: FormData | string) => {
+    const init = { method: 'POST', body }
+    return packaged ? remote<T>(path, init) : webApi<T>('/api/v1/' + path, init)
+  }
+  const assets = new Map<string, string>()
+  const body = await images(source.body, async url => {
+    if (assets.has(url)) return assets.get(url)!
+    if (/^(?:https?:|data:|#|\/\/)/i.test(url) || url === '/network.svg') return url
+    const blob = localFiles ? await (await import('./localFolder')).readAsset(url)
+      : await (await import('./device')).readMedia(url)
+    if (!blob) throw new Error('找不到图片 ' + url)
+    const file = blob instanceof File ? blob : new File([blob], url.split('/').pop()!, { type: blob.type })
+    const form = new FormData()
+    form.append('file', await prepareImage(file))
+    const saved = await send<{ url: string }>('admin/media', form)
+    assets.set(url, saved.url)
+    return saved.url
+  })
+  if (new Blob([body]).size > 400000) throw new Error('站长库每篇正文最多 400,000 字节，请分篇保存')
+  const stem = [...source.title.trim()].slice(0, 120).join('')
+  for (let number = 1; number <= 20; number++) {
+    const title = number === 1 ? stem : [...stem].slice(0, 112).join('') + ' (' + number + ')'
+    try {
+      return await send<Note>('admin/notes', JSON.stringify({
+        title, body, tags: source.tags, notebook: '收件箱', pinned: false, visibility: 'private',
+      }))
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 409)) throw error
+    }
+  }
+  throw new Error('同名笔记过多，请更改文件名再上传')
+}
 
 // Preserve code samples and the original <img> markup. Only rewrite the URL.
 export async function images(body: string, replace: (url: string) => Promise<string>) {
@@ -111,19 +149,22 @@ export async function exportZip(docs: DocumentFile[], name: string, target = cho
     if (entries[file]) file = folder + fileName(meta.title) + '-' + (info.length + 1) + '.md'
     const resolved = new Map<string, string>()
     const text = await images(body, async (url) => {
-      if (!/^\/media\/[A-Za-z0-9_-]+\.(png|jpg|webp)$/.test(url) && url !== '/network.svg') return url
+      const relative = localFiles && !/^(?:[a-z]+:|\/|#)/i.test(url)
+      if (!relative && !/^\/media\/[A-Za-z0-9_-]+\.(png|jpg|webp|svg)$/.test(url) && url !== '/network.svg') return url
       if (resolved.has(url)) return resolved.get(url)!
       let blob: Blob | undefined
-      if (device && url !== '/network.svg') blob = await (await import('./device')).readMedia(url)
+      if (relative) blob = await (await import('./localFolder')).readAsset(url)
+      else if (device && url !== '/network.svg') blob = await (await import('./device')).readMedia(url)
       else {
         const response = await fetch(url)
         if (response.ok) blob = await response.blob()
       }
       if (!blob) throw new Error('未找到图片 ' + url)
       const original =
-        blob instanceof File && /^[\p{L}\p{N}_.-]+\.(png|jpg|jpeg|webp)$/iu.test(blob.name) ? blob.name : ''
-      let path = 'assets/' + (original || url.split('/').pop())
-      if (entries[folder + path]) path = 'assets/' + url.split('/').pop()
+        blob instanceof File && /^[\p{L}\p{N}_.-]+\.(png|jpg|jpeg|webp|svg)$/iu.test(blob.name) ? blob.name : ''
+      const fallback = relative ? 'image-' + resolved.size + '.' + (blob as File).name.split('.').pop() : url.split('/').pop()
+      let path = 'assets/' + (original || fallback)
+      if (entries[folder + path]) path = 'assets/' + fallback
       add(folder + path, new Uint8Array(await blob.arrayBuffer()))
       resolved.set(url, path)
       return path
@@ -160,6 +201,7 @@ const formats: Record<string, string> = {
   webp: 'image/webp',
   png: 'image/png',
   gif: 'image/gif',
+  svg: svgType,
 }
 function normalize(path: string) {
   const parts: string[] = []
@@ -255,7 +297,7 @@ export async function importFiles(files: File[], target: string, titles: string[
         (await asset.text()) === (await (await fetch('/network.svg')).text())
       )
         return '/network.svg'
-      if (!asset || !/\.(jpe?g|png|webp|gif)$/i.test(key)) {
+      if (!asset || !/\.(jpe?g|png|webp|gif|svg)$/i.test(key)) {
         missing.add(url)
         return url
       }

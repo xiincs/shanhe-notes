@@ -9,16 +9,18 @@ import WindowControls from './WindowControls'
 import SearchDialog from './SearchDialog'
 
 const DownloadPage = lazy(() => import('./Download'))
+const SharedNote = lazy(() => import('./SharedNote'))
 
 export default function App() {
   const [theme, toggleTheme] = useTheme()
   const [search, setSearch] = useState(false)
   const downloadRoute = /^\/download\/?$/.test(location.pathname)
+  const shareRoute = !device && /^\/share\/([^/]+)\/?$/.exec(location.pathname)
   // Show the desktop library while the cloud profile refreshes.
   const desktopLibrary = packaged && window.chrome?.webview && !localFiles
-  const me = useFetch<Session>(downloadRoute ? null : '/api/v1/me', desktopLibrary ? deviceSession : undefined)
+  const me = useFetch<Session>(downloadRoute || shareRoute ? null : '/api/v1/me', desktopLibrary ? deviceSession : undefined)
   useEffect(() => {
-    if (downloadRoute) {
+    if (downloadRoute || shareRoute) {
       document.getElementById('boot')?.remove()
       return
     }
@@ -31,7 +33,7 @@ export default function App() {
     window.ShanheFiles?.painted?.()
   }, [downloadRoute, !!me.data, !!me.error])
   useEffect(() => {
-    if (downloadRoute) return
+    if (downloadRoute || shareRoute) return
     const key = (e: KeyboardEvent) => {
       if (
         !e.shiftKey &&
@@ -47,6 +49,11 @@ export default function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [downloadRoute])
+  if (shareRoute) return (
+    <Suspense fallback={<div className="gate-error"><Loading>正在打开分享</Loading></div>}>
+      <SharedNote token={shareRoute[1]} theme={theme} toggleTheme={toggleTheme} />
+    </Suspense>
+  )
   if (downloadRoute)
     return (
       <Suspense

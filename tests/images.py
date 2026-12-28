@@ -1,5 +1,7 @@
 """Exercise image selection and conversion in an isolated editor."""
 import os
+from io import BytesIO
+from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
 from interaction import DIST, NOTES, ORIGIN, respond
 
@@ -46,6 +48,26 @@ def exercise(page):
     expect(content).to_contain_text('后文')
 
 
+def exercise_svg_import(page):
+    archive = BytesIO()
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+           '<rect width="200" height="100" fill="red"/></svg>')
+    with ZipFile(archive, 'w') as z:
+        z.writestr('diagram.md', '# Diagram\n\n![vector](assets/chart.svg)')
+        z.writestr('assets/chart.svg', svg)
+    page.goto(ORIGIN + '/local')
+    page.locator('.cm-content').wait_for()
+    page.locator('input[type=file][multiple]').set_input_files(
+        dict(name='diagram.zip', mimeType='application/zip', buffer=archive.getvalue()))
+    image = page.locator('.typeset img[alt="vector"]')
+    expect(image).to_be_visible()
+    assert image.evaluate('''async img => {
+        await img.decode()
+        const blob = await (await fetch(img.src)).blob()
+        return [img.naturalWidth === 2 * img.naturalHeight, blob.type, await blob.text()]
+    }''') == [True, 'image/svg+xml', svg]
+
+
 if __name__ == '__main__':
     errors = []
     with sync_playwright() as pw:
@@ -54,6 +76,7 @@ if __name__ == '__main__':
         page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=ORIGIN)
         page.on('pageerror', lambda error: errors.append(str(error)))
         exercise(page)
+        exercise_svg_import(page)
         browser.close()
     assert not errors, errors
-    print('PASS: image selection, zoom, undo, syntax switching and removal')
+    print('PASS: image selection, zoom, undo, syntax switching, removal and SVG ZIP import')

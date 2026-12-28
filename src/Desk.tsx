@@ -1,4 +1,8 @@
 import { brand } from './config'
+import { isImage } from './image'
+import ShareDialog, { type ShareTarget } from './ShareDialog'
+import { detailsStart, revealSection } from './details'
+import type { PrintJob } from './PrintCopy'
 import { matchLanguages } from './codeLanguages'
 import { formatSelection } from './inlineFormat'
 import { formatLines, fencedBlock } from './blockEdit'
@@ -41,18 +45,19 @@ import { EcosystemSwitcher } from './EcosystemNav'
 import { useLocation } from './router'
 import type { SelectionMenu, WriterHandle } from './Writer'
 const Writer = lazy(() => import('./Writer'))
-import { ApiError, api, dateLabel, safeAvatar, useFetch, type Note, type Visibility } from './data'
+import { ApiError, api, webApi, dateLabel, safeAvatar, useFetch, type Note, type Session, type Visibility } from './data'
 import { useApp } from './app-context'
 import { navigate } from './router'
 import { ask, askDelete, askUnsaved } from './ConfirmDialog'
 import { lazy, Suspense } from 'react'
 const Markdown = lazy(() => import('./Markdown'))
+const PrintCopy = lazy(() => import('./PrintCopy'))
 import LinkPicker from './LinkPicker'
 import { cloud, device, packaged, storageKey } from './mode'
 import { connect, logoutDevice, site, sync, syncStatus } from './sync'
-import Outline, { headings } from './Outline'
+import Outline, { useDocumentStats } from './Outline'
 import { Appearance, useAppearance } from './Appearance'
-import { chooseFile, saveFile, fileName, exportText, exportZip, exportLibrary, importFiles, storeImage } from './transfer'
+import { chooseFile, fileName, exportText, exportZip, exportLibrary, importFiles, storeImage, uploadPrivateCopy } from './transfer'
 
 interface Draft {
   id: number | null
@@ -75,6 +80,18 @@ const emptyDraft: Draft = {
 }
 
 const words = new Intl.Segmenter('zh', { granularity: 'word' })
+const noBacklinks: NonNullable<Note['backlinks']> = []
+
+// Headings are ordered by line (editor) or vertical position (reader).
+function headingAt(count: number, reached: (index: number) => boolean) {
+  let start = 0, end = count
+  while (start + 1 < end) {
+    const mid = Math.floor((start + end) / 2)
+    if (reached(mid)) start = mid
+    else end = mid
+  }
+  return start
+}
 
 function wordRange(body: string, start: number, end: number) {
   if (start !== end) return { start, end }
@@ -412,6 +429,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const loc = useLocation()
   const destination = placeFromUrl(loc.pathname, loc.search)
   const [login, setLogin] = useState(!owner && loc.pathname === '/admin')
+  const [sharing, setSharing] = useState<ShareTarget>()
+  const canShare = owner && (!device || cloud)
   const [extras, setExtras] = useState<string[]>(() => {
     try {
       return owner ? JSON.parse(localStorage.getItem(storageKey('books')) || '[]') : []
@@ -444,16 +463,17 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   }
   const sheet = useRef<HTMLElement>(null)
   const [block, setBlock] = useState({ from: 0, value: '', text: '' })
-  const pdfTarget = useRef<ReturnType<typeof chooseFile> | undefined>(undefined)
-  function exportPdf() {
+  const [printing, setPrinting] = useState<PrintJob>()
+  function exportPdf(system = false) {
     if (!draft || printing) return
-    if (!window.chrome?.webview) {
-      pdfTarget.current = chooseFile(fileName(draft.title) + '.pdf')
-      void pdfTarget.current.catch(() => {})
-    }
-    setPrinting(true)
+    const name = fileName(draft.title) + '.pdf'
+    const direct = !system && !window.chrome?.webview && (window.ShanheFiles || window.showSaveFilePicker)
+    const target = direct ? chooseFile(name) : undefined
+    void target?.catch(() => {})
+    setPrinting({ name, title: draft.title, body: previewWikiLinks(draft.body, titles), target })
   }
-  const [printing, setPrinting] = useState(false)
+  const printRef = useRef(exportPdf)
+  printRef.current = exportPdf
   const [transferring, setTransferring] = useState(false)
   const [importStatus, setImportStatus] = useState('')
   function changeTab(outline: boolean) {
@@ -545,8 +565,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const [accountError, setAccountError] = useState('')
   const [online, setOnline] = useState(device || navigator.onLine)
   const [privateBase, setPrivateBase] = useState(true)
-  const outline = useMemo(() => headings(draft?.body ?? ''), [draft?.body])
-  const chars = useMemo(() => (draft?.body ?? '').replace(/\s/g, '').length, [draft?.body])
+  const { outline, chars } = useDocumentStats(draft?.body ?? '', generation)
   const [reference, setReference] = useState<number | null>(null)
   const material = useFetch<Note>(reference ? '/api/v1/notes/' + reference : null)
   const backup = () => (device && !localFiles ? localStorage : sessionStorage)
@@ -566,9 +585,18 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   }, [draftKey, !!draft, dirty])
   useEffect(() => {
     if (!draft || !dirty || recovery) return
-    try {
-      backup().setItem(draftKey, JSON.stringify(draft))
-    } catch {}
+    function persist() {
+      try { backup().setItem(draftKey, JSON.stringify(draft)) } catch {}
+    }
+    if (draft.body.length < 12000) return persist()
+    const timer = setTimeout(persist, 120)
+    window.addEventListener('pagehide', persist)
+    document.addEventListener('visibilitychange', persist)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', persist)
+      document.removeEventListener('visibilitychange', persist)
+    }
   }, [draft, dirty, draftKey])
   function clearBackup() {
     try {
@@ -766,6 +794,31 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
     localStorage.setItem('shanhe:library', cloud ? 'local' : 'owner')
     location.replace('/index.html')
+  }
+
+  function openLibrary() {
+    if (localFiles && win) win.postMessage('library')
+    else if (!packaged) window.open('/admin', '_blank', 'noopener,noreferrer')
+    else if (localStorage.getItem('shanhe:session')) void switchLibrary()
+    else setPanel('account')
+  }
+  async function uploadCurrent() {
+    if (!draft || busy || recovery || composing || !device || cloud) return
+    setPanel(null)
+    setError('')
+    try {
+      const connected = packaged ? !!localStorage.getItem('shanhe:session') : (await webApi<Session>('/api/v1/me')).owner
+      if (!connected) {
+        if (await ask('请先连接知识库', '打开知识库并登录站长账号，然后回到这里上传。', '打开知识库')) openLibrary()
+        return
+      }
+      if (!await ask('上传到知识库？', '将《' + draft.title + '》和引用的本机图片上传到在线收件箱，保存为私密副本。同名笔记会自动编号。', '上传')) return
+      setUploading(true)
+      const saved = await uploadPrivateCopy(draft)
+      toast('已上传私密副本《' + saved.title + '》')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '上传失败')
+    } finally { setUploading(false) }
   }
 
   async function changeAccount(exit: boolean) {
@@ -1057,7 +1110,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         localStorage.setItem(storageKey('last'), String(saved.id))
       } catch {}
       list.reload()
-      return revision === edits.current
+      return revision === edits.current ? saved.id : undefined
     } catch (err) {
       if (err instanceof ApiError && [404, 412].includes(err.status)) setConflict(true)
       setError(err instanceof Error ? err.message : '保存失败')
@@ -1280,6 +1333,18 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
   }
 
+  async function openShare(id = draft?.id) {
+    if (!canShare || busy || composing || recovery || conflict) return
+    setPanel(null)
+    if (id && notes.some(n => n.id === id)) {
+      setSharing(notes.find(n => n.id === id))
+    } else if (draft && !draft.id) {
+      if (draft.visibility === 'public' && !await ask('保存公开笔记？', '保存后，这篇笔记将对所有人公开。', '保存并继续')) return
+      const saved = await save()
+      if (saved) setSharing({ id: saved, title: draft.title.trim(), visibility: draft.visibility })
+    }
+  }
+
   function addTag(raw: string) {
     const tag = raw.trim().replace(/^#+/, '').trim()
     if (!tag || !draft) return
@@ -1391,8 +1456,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     [notes],
   )
   const previewBody = useMemo(
-    () => (draft && (printing || study) ? previewWikiLinks(draft.body, titles) : ''),
-    [printing, study, draft?.body, titles],
+    () => (draft && study && reference === draft.id ? previewWikiLinks(draft.body, titles) : ''),
+    [study, reference, draft?.id, draft?.body, titles],
   )
 
   useEffect(() => {
@@ -1414,9 +1479,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   }, [])
   function position(line: number, column: number) {
     setCaret((prev) => (prev.line === line && prev.column === column ? prev : { line, column }))
-    let i = 0
-    while (i + 1 < outline.length && outline[i + 1].line <= line) i++
-    setActiveLine(i)
+    setActiveLine(headingAt(outline.length, i => outline[i].line <= line))
   }
   const contextPath = place ? (place.kind === 'volume' ? place.value || inbox : inbox) : draft?.path || inbox
   const busy = transferring || loadingNote || saving || uploading || deleting
@@ -1445,49 +1508,11 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     return () => window.removeEventListener('notes:edit-block', listener)
   }, [draft])
   useEffect(() => {
-    if (!printing) return
-    let cancelled = false
-    async function prepare() {
-      await import('./Markdown')
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-      if (cancelled) return
-      const deadline = Date.now() + 6000
-      while (document.querySelector('.print-copy img:not([src])') && Date.now() < deadline)
-        await new Promise((r) => setTimeout(r, 40))
-      const images = [...document.querySelectorAll<HTMLImageElement>('.print-copy img')]
-      await Promise.all(
-        images.map((img) => {
-          img.loading = 'eager'
-          return img.decode().catch(() => {})
-        }),
-      )
-      await document.fonts.ready
-      if (cancelled) return
-      if (window.chrome?.webview) {
-        window.addEventListener('afterprint', () => setPrinting(false), { once: true })
-        window.chrome.webview.postMessage(`pdf:${fileName(draft!.title)}.pdf`)
-        return
-      }
-      const target = await pdfTarget.current
-      if (target !== null) {
-        const { makePdf } = await import('./pdf')
-        const blob = await makePdf(document.querySelector<HTMLElement>('.print-copy')!)
-        await saveFile(fileName(draft!.title) + '.pdf', blob, target)
-      }
-      setPrinting(false)
-    }
-    void prepare().catch((err) => {
-      setError(err instanceof Error ? err.message : 'PDF 导出失败')
-      setPrinting(false)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [printing])
-  useEffect(() => {
     const container = sheet.current
     if (!container || !outline.length || !toc) return
     let frame = 0
+    let headings: { el: Element; index: number }[] | undefined
+    const resetHeadings = () => { headings = undefined }
     const scroll = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
@@ -1495,22 +1520,27 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           setActiveLine(0)
           return
         }
-        let i = 0
         if (owner && !reading) {
           const line = textareaRef.current?.visibleLine() || 1
-          while (i + 1 < outline.length && outline[i + 1].line <= line) i++
+          setActiveLine(headingAt(outline.length, i => outline[i].line <= line))
         } else {
-          const list = container.querySelectorAll('.reader :is(h1,h2,h3,h4,h5,h6)')
+          if (!headings || (headings.length && !headings[0].el.isConnected)) {
+            headings = [...container.querySelectorAll('.reader :is(h1,h2,h3,h4,h5,h6)')]
+              .flatMap((el, index) => el.closest('details:not([open])') ? [] : [{ el, index }])
+          }
+          const list = headings
           const y = container.getBoundingClientRect().top + 64
-          while (i + 1 < list.length && list[i + 1].getBoundingClientRect().top <= y) i++
+          const active = headingAt(list.length, i => list[i].el.getBoundingClientRect().top <= y)
+          setActiveLine(list[active]?.index ?? 0)
         }
-        setActiveLine(i)
       })
     }
     container.addEventListener('scroll', scroll, { passive: true })
+    container.addEventListener('toggle', resetHeadings, true)
     return () => {
       cancelAnimationFrame(frame)
       container.removeEventListener('scroll', scroll)
+      container.removeEventListener('toggle', resetHeadings, true)
     }
   }, [generation, outline, owner, toc, !!draft, reading])
   useEffect(() => {
@@ -1533,20 +1563,23 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     setFloating(null)
     navigate('/' + p.kind + (p.value ? '?path=' + encodeURIComponent(p.value) : ''))
   }
-  function visit(id: number) {
-    void openNote(id)
-  }
+  const visit = useCallback((id: number) => { void openNoteRef.current(id) }, [])
   const props = { notes, paths, current: draft?.id, go, open: visit, create: owner ? startNew : undefined }
   const canEditTree = owner && !localFiles
-  function jump(line: number, i: number) {
+  const jump = useCallback((line: number, i: number) => {
     setActiveLine(i)
     if (innerWidth < 920) setPanel(null)
     if (owner && !reading) textareaRef.current?.jump(line)
-    else
-      document
-        .querySelectorAll('.reader .notes-markdown :is(h1,h2,h3,h4,h5,h6)')
-        [i]?.scrollIntoView({ block: 'start' })
-  }
+    else {
+      const target = sheet.current?.querySelectorAll('.reader .notes-markdown :is(h1,h2,h3,h4,h5,h6)')[i]
+      if (target) revealSection(target)
+    }
+  }, [owner, reading])
+  const jumpTop = useCallback(() => {
+    sheet.current?.scrollTo(0, 0)
+    setPanel(null)
+    setActiveLine(0)
+  }, [])
   function forgetEmpty(path: string) {
     if (typeof path !== 'string' || path === inbox || notes.some((n) => within(volume(n), path))) return
     const next = extras.filter((p) => !within(p, path))
@@ -1707,6 +1740,10 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const tools: [Glyph, string, () => void][] = [
     ['task', '任务列表', () => prefixLine('- [ ] ')],
     ['math', '插入公式', () => insertFence(false)],
+    ['disclosure', '插入折叠块', () => {
+      const content = textareaRef.current?.selectedText || '内容'
+      insertBlock('<details>\n<summary>标题</summary>\n\n' + content + '\n\n</details>')
+    }],
     ['image', '插入图片', () => fileRef.current?.click()],
     ['table', '插入或调整表格', openTable],
     ['link', '链接', insertLink],
@@ -1748,7 +1785,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       }
       if (mod && e.code === 'KeyP' && draft && !place) {
         e.preventDefault()
-        exportPdf()
+        printRef.current()
         return
       }
       if (owner && !place && !reading && mod && e.shiftKey && e.code === 'KeyK') {
@@ -1858,7 +1895,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         if (!owner || reading || !e.dataTransfer.files.length) return
         e.preventDefault()
         const files = Array.from(e.dataTransfer.files)
-        if (files.length === 1 && files[0].type.startsWith('image/') && draft && !place)
+        if (files.length === 1 && isImage(files[0]) && draft && !place)
           void uploadFile(files[0])
         else void importNote(files)
       }}
@@ -1984,6 +2021,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   importFiles={(files, path) => void importNote(files, path)}
                   notify={toast}
                   search={openSearch}
+                  share={canShare ? id => void openShare(id) : undefined}
                 />
               )}
             </div>
@@ -2020,14 +2058,10 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                 title={draft.title}
                 items={outline}
                 active={activeLine}
-                backlinks={detail.data?.backlinks || []}
+                backlinks={detail.data?.backlinks || noBacklinks}
                 open={visit}
                 jump={jump}
-                top={() => {
-                  sheet.current?.scrollTo(0, 0)
-                  setPanel(null)
-                  setActiveLine(0)
-                }}
+                top={jumpTop}
               />
             )}
           </>}
@@ -2158,7 +2192,12 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
               </span>
             )}
           </div>
-          {owner && !(phone && !place && draft) && (
+          {device && !cloud && !phone && <>
+            {draft && !place && <IconButton name="export" label="上传到知识库" disabled={busy || !!recovery}
+              action={() => void uploadCurrent()} />}
+            <IconButton name="library" label="打开知识库" action={openLibrary} />
+          </>}
+          {owner && !localFiles && !(phone && !place && draft) && (
             <button className="phone-new mini" aria-label="快速新建" onClick={() => startNew(contextPath)}>
               <Ink name="new" />
             </button>
@@ -2191,6 +2230,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                 <>
                   {navigationTools}
                   {appearanceTool}
+                  {canShare && <IconButton name="share" label="分享笔记" disabled={busy || conflict || !!recovery}
+                    active={notes.find(n => n.id === draft.id)?.shared ?? false} action={() => void openShare()} />}
                 </>
               )}
               <IconButton
@@ -2258,6 +2299,18 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
               key={generation}
               ref={sheet}
               className="manuscript"
+              onClickCapture={(event) => {
+                if (!(event.target instanceof Element)) return
+                const link = event.target.closest<HTMLElement>('[data-link], a[href]')
+                const href = link?.dataset.link ?? link?.getAttribute('href')
+                if (!href?.startsWith('#')) return
+                let id = href.slice(1)
+                try { id = decodeURIComponent(id) } catch { return }
+                const index = outline.findIndex(h => h.slug === id || 'notes-heading-' + h.slug === id)
+                if (index < 0) return
+                event.preventDefault()
+                jump(outline[index].line, index)
+              }}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}
             >
@@ -2442,13 +2495,13 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           ))}
         </div>
       )}
-      {printing && draft && (
-        <div className="print-copy">
-          <Suspense fallback={null}>
-            <Markdown body={previewBody} />
-          </Suspense>
-        </div>
-      )}
+      {printing && <Suspense fallback={null}>
+        <PrintCopy job={printing} done={failure => {
+          setPrinting(undefined)
+          if (failure) setError(failure)
+        }} />
+        <div role="status" className="toast">正在导出 PDF…</div>
+      </Suspense>}
       {panel === 'appearance' && (
         <Appearance
           {...appearance}
@@ -2545,7 +2598,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           }}
         >
           <h2>
-            {block.value.startsWith('$') ? '公式' : /^(`{3,}|~{3,})/.test(block.value) ? 'Mermaid' : '图片'}
+            {detailsStart.test(block.value) ? '折叠块' : block.value.startsWith('$') ? '公式' :
+              /^(`{3,}|~{3,})/.test(block.value) ? 'Mermaid' : '图片'}
           </h2>
           <textarea
             autoFocus
@@ -2591,8 +2645,14 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           <LoginGate local={!!session?.local} standalone={session?.mode === 'standalone'} onSuccess={refreshSession} />
         </div>
       )}
+      {sharing && <ShareDialog note={sharing} refresh={list.reload} close={() => setSharing(undefined)} />}
       {panel === 'meta' && draft && (
         <div className="menu properties">
+          {device && !cloud && <>
+            {action('export', '上传到知识库', () => void uploadCurrent())}
+            {action('library', '打开知识库', openLibrary)}
+            <hr />
+          </>}
           {phone && owner && (
             <>
               <small role="status">{state}</small>
@@ -2649,9 +2709,11 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
             () => void transfer(() => exportZip([draft], draft.title)),
           )}
           {action('print', '导出 PDF', exportPdf, 'Ctrl P')}
+          {!packaged && window.showSaveFilePicker && action('print', '打印 / 矢量 PDF', () => exportPdf(true))}
+          {canShare && action('share', '分享笔记', () => void openShare())}
           {!device &&
             draft.id &&
-            action('link', '复制笔记链接', async () => {
+            action('link', draft.visibility === 'private' ? '复制自用链接' : '复制笔记链接', async () => {
               try {
                 await navigator.clipboard.writeText(location.origin + '/notes/' + draft.id)
                 toast('链接已复制')
@@ -2659,7 +2721,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                 toast('无法写入剪贴板')
               }
             })}
-          {owner && !reading && (
+          {owner && !localFiles && !reading && (
             <>
               <hr />
               <label htmlFor="note-tags">标签</label>
@@ -2693,7 +2755,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                     </select>
                   </label>
                   {draft.visibility === 'private' && (
-                    <small>私密笔记自动保存，更改可见范围需手动保存。</small>
+                    <small>私密笔记自动保存，更改可见范围需手动保存。{notes.find(n => n.id === draft.id)?.shared && '此笔记仍有有效的分享链接。'}</small>
                   )}
                 </>
               ) : (
@@ -2810,7 +2872,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
               连接客户端
             </a>
           )}
-          {device && !cloud && <p className="quiet">本机内容不会上传。清除应用数据或卸载前请先导出备份。</p>}
+          {device && !cloud && <p className="quiet">本机内容不会自动上传。清除应用数据或卸载前请先导出备份。</p>}
         </div>
       )}
       {panel === 'insert' && (
@@ -2864,7 +2926,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         type="file"
         ref={importRef}
         multiple
-        accept=".md,.markdown,.txt,.zip,.png,.jpg,.jpeg,.gif,.webp"
+        accept=".md,.markdown,.txt,.zip,.png,.jpg,.jpeg,.gif,.webp,.svg"
         onChange={(e) => {
           void importNote(Array.from(e.target.files ?? []))
           e.target.value = ''

@@ -37,7 +37,7 @@ var (
 	mdLineStart = regexp.MustCompile(`(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|[0-9]+\.[ \t]+)`)
 	htmlTag     = regexp.MustCompile(`<[^>]+>`)
 	spaces      = regexp.MustCompile(`\s+`)
-	mediaName   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,32}\.(jpg|png|webp)$`)
+	mediaName   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,32}\.(jpg|png|webp|svg)$`)
 )
 
 type note struct {
@@ -48,6 +48,7 @@ type note struct {
 	Body       string   `json:"body,omitempty"`
 	Tags       []string `json:"tags"`
 	Visibility string   `json:"visibility"`
+	Shared     bool     `json:"shared,omitempty"`
 	Pinned     bool     `json:"pinned"`
 	CreatedAt  string   `json:"createdAt"`
 	UpdatedAt  string   `json:"updatedAt"`

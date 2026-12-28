@@ -1,8 +1,14 @@
-import { localFiles } from './mode'
-import { device } from './mode'
+import { device, localFiles } from './mode'
 import { useCallback, useEffect, useState } from 'react'
 
 export type Visibility = 'public' | 'private'
+
+// Same range as the server. Keeping safe integer keys preserves existing
+// IndexedDB rows, history entries and folder order without a data rewrite.
+export function randomNoteId() {
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2))
+  return ((high & 0xfffff) + 0x100000) * 0x100000000 + low
+}
 
 export interface LinkRef {
   id: number
@@ -18,6 +24,7 @@ export interface Note {
   body?: string
   tags: string[]
   visibility: Visibility
+  shared?: boolean
   pinned: boolean
   createdAt: string
   updatedAt: string
@@ -73,6 +80,10 @@ export class ApiError extends Error {
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (localFiles) return (await import('./localFolder')).folderApi(path, init) as Promise<T>
   if (device) return (await import('./device')).deviceApi(path, init) as Promise<T>
+  return webApi(path, init)
+}
+
+export async function webApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   let response: Response

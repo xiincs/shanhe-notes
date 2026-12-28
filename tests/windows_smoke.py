@@ -58,7 +58,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         '/reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll',
         '/reference:Microsoft.Web.WebView2.Core.dll','/reference:Microsoft.Web.WebView2.WinForms.dll','Smoke.cs'],cwd=work,check=True)
     try:
-        subprocess.run([work/'Smoke.exe',*sys.argv[2:]],cwd=work,timeout=30,check=True)
+        args = sys.argv[2:]
+        if args == ['--svg']:
+            doc = work/'diagram.md'
+            doc.write_text('# Diagram\n\n## SVG\n\n![example](chart.svg)', encoding='utf8')
+            shutil.copyfile(root/'public/brand.svg', work/'chart.svg')
+            args = [doc]
+        subprocess.run([work/'Smoke.exe',*args],cwd=work,timeout=30,check=True)
         info = json.loads((work/'result.json').read_text('utf8'))
         timing = json.loads((work/'timing.json').read_text('utf8'))
         print('WebView start / WebView ready / workspace commit (ms), revealed:',timing)
@@ -80,6 +86,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         print(status)
         assert status.startswith('Maximized ') and status.endswith(' Normal Minimized')
         print(info)
-        assert info[1]>0 and info[2]>0 and info[3]=='已存本机' and not info[4]
+        expected = '已保存到原文件' if args else '已存本机'
+        assert info[1]>0 and info[2] and info[2]>0 and info[3]==expected and not info[4]
     finally:
         time.sleep(2)

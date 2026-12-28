@@ -1,4 +1,6 @@
 import type { MenuItem } from './ContextMenu'
+import { prepareSvg } from './image'
+import { localFiles } from './mode'
 import { chooseFile, fileName, saveFile } from './transfer'
 
 const escapeHtml = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
@@ -25,6 +27,15 @@ function png(image: HTMLImageElement) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject()))
 }
 
+async function originalSvg(image: HTMLImageElement, src: string) {
+  const url = image.currentSrc || image.src
+  if (localFiles && url.startsWith('https://images.shanhe.invalid/'))
+    return (await import('./localFolder')).readAsset(src)
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('无法读取 SVG')
+  return prepareSvg(new File([await response.blob()], 'image.svg'), 24 * 1024 * 1024)
+}
+
 export function imageMenu(block: HTMLElement, notify: (message: string) => void): MenuItem[] {
   const read = { action: 'read', source: '' }
   block.dispatchEvent(new CustomEvent('notes:object', { detail: read }))
@@ -33,6 +44,7 @@ export function imageMenu(block: HTMLElement, notify: (message: string) => void)
     block.dispatchEvent(new CustomEvent('notes:object', { detail: { action, replacement } }))
   const { src = '', alt = '', title = '', zoom } = block.querySelector<HTMLElement>('[data-src]')?.dataset ?? {}
   const image = block.querySelector('img')
+  const svg = /\.svg(?:[?#]|$)/i.test(src)
   const html = /^<img/i.test(source)
   const tag = html ? source : '<img src="' + escapeHtml(src) + '" alt="' + escapeHtml(alt) + '"' +
     (title ? ' title="' + escapeHtml(title) + '"' : '') + ' />'
@@ -62,11 +74,11 @@ export function imageMenu(block: HTMLElement, notify: (message: string) => void)
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png(image!) })])
       } catch { notify('无法复制图片，请检查跨域限制或剪贴板权限') }
     } },
-    { label: '另存为 PNG…', icon: 'export', disabled: !image?.naturalWidth, run: async () => {
+    { label: svg ? '另存为 SVG…' : '另存为 PNG…', icon: 'export', disabled: !image?.naturalWidth, run: async () => {
       try {
-        const name = fileName(alt || '图片') + '.png'
+        const name = fileName(alt || '图片').replace(/\.(?:svg|png)$/i, '') + (svg ? '.svg' : '.png')
         const target = await chooseFile(name)
-        if (target !== null) await saveFile(name, await png(image!), target)
+        if (target !== null) await saveFile(name, await (svg ? originalSvg(image!, src) : png(image!)), target)
       } catch { notify('无法保存图片，请检查跨域限制或文件权限') }
     } },
     { label: '移除图片引用', icon: 'trash', divider: true, run: () => run('delete') },

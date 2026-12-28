@@ -4,6 +4,18 @@
     --status: 48px;
     --bar: 48px;
   }
+  /* Compact file rows and wrapped headings, keeping the roomy setting. */
+  .desk[data-phone][data-density='compact'] .rail-panels {
+    --row: max(32px, calc(var(--directory-size) * 1.8));
+  }
+  .desk[data-phone][data-density='compact'] .outline-row {
+    --jump-pad: 3px;
+    line-height: 1.35;
+  }
+  .desk[data-phone][data-density='compact'] .tree-heading {
+    height: 35px;
+    margin-top: 9px;
+  }
   [data-phone] .pagebar {
     height: var(--bar);
     gap: 0;

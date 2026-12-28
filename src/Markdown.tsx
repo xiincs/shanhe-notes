@@ -1,10 +1,11 @@
 import { device } from './mode'
+import { separateDetails } from './details'
 import { highlightMarker, inlinePairs } from './inlineFormat'
 import { memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Copy, Link as LinkIcon } from './Ink'
-import Markdown, { type Components } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
-import rehypeKatex from 'rehype-katex'
+import Formula from './Formula'
 import rehypeSlug from 'rehype-slug'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
@@ -13,7 +14,33 @@ import { navigate } from './router'
 import 'katex/dist/katex.min.css'
 import './markdown.css'
 
-type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; data?: { hName: string } }
+type MdNode = { type: string; value?: string; url?: string; children?: MdNode[]; data?: { hName: string; hProperties?: { open: boolean } } }
+
+// Build only these two elements from paired Markdown nodes. Never pass raw
+// HTML or user-supplied attributes to the browser.
+function disclosures(this: { parse(text: string): unknown }) {
+  return (tree: MdNode) => {
+    if (!tree.children?.some(n => n.type === 'html' && n.value?.startsWith('<details'))) return
+    const result: MdNode[] = []
+    const stack: { at: number; open: boolean; label: string }[] = []
+    for (const node of tree.children) {
+      const html = node.type === 'html' ? node.value?.trim() : ''
+      const header = html?.match(/^<details( open)?>\n<summary>(.*)<\/summary>$/)
+      if (header) stack.push({ at: result.length, open: !!header[1], label: header[2] })
+      if (html !== '</details>' || !stack.length) {
+        result.push(node)
+        continue
+      }
+      const { at, open, label } = stack.pop()!
+      const title = (this.parse(label) as MdNode).children?.[0]
+      const children = title?.type === 'paragraph' ? title.children : [{ type: 'text', value: label }]
+      const content = result.splice(at)
+      content[0] = { type: 'disclosureTitle', data: { hName: 'summary' }, children }
+      result.push({ type: 'disclosure', data: { hName: 'details', hProperties: { open } }, children: content })
+    }
+    tree.children = result
+  }
+}
 
 // Work on parsed inline nodes so emphasis and links survive inside a highlight.
 // No raw HTML is enabled.
@@ -22,6 +49,21 @@ function inlineFormatting() {
     function visit(node: MdNode) {
       if (!node.children) return
       node.children.forEach(visit)
+      // Markdown unescapes \(...), leaving these local links as plain text.
+      if (node.type !== 'link' && node.type !== 'linkReference') {
+        node.children = node.children.flatMap((child): MdNode[] => {
+          if (child.type !== 'text' || !child.value?.includes('](#')) return [child]
+          const result: MdNode[] = []
+          let start = 0
+          for (const m of child.value.matchAll(/(?<!!)\[([^\]\n]+)\]\((#[^\s)]+)\)/g)) {
+            if (m.index > start) result.push({ type: 'text', value: child.value.slice(start, m.index) })
+            result.push({ type: 'link', url: m[2], children: [{ type: 'text', value: m[1] }] })
+            start = m.index + m[0].length
+          }
+          if (start < child.value.length) result.push({ type: 'text', value: child.value.slice(start) })
+          return result
+        })
+      }
       const parts: MdNode[] = []
       const tokens: { at: number; token: string }[] = []
       for (const child of node.children) {
@@ -316,6 +358,12 @@ const components: Components = {
   h4: heading('h4'),
   h5: heading('h5'),
   h6: heading('h6'),
+  code: ({ node, ...props }) => {
+    const classes = node?.properties.className
+    if (node && Array.isArray(classes) && classes.includes('math-inline'))
+      return <Formula text={codeText(node)} />
+    return <code {...props} />
+  },
   img: ({ node, alt, src, title }) => (
     <Picture
       key={String(src)}
@@ -334,6 +382,8 @@ const components: Components = {
           .find((name): name is string => typeof name === 'string' && name.startsWith('language-'))
           ?.slice(9)
       : undefined
+    if (language === 'math' && code?.type === 'element')
+      return <Formula text={codeText(code)} display />
     if (language?.toLowerCase() === 'mermaid' && code?.type === 'element') {
       const source = codeText(code)
       return <Diagram source={source.trim()} />
@@ -351,16 +401,18 @@ function MarkdownView({
   body,
   preview = false,
   className = '',
+  shareBase,
 }: {
   body: string
   preview?: boolean
   className?: string
+  shareBase?: string
 }) {
   const merged = useMemo<Components>(
     () => ({
       ...components,
       a: ({ node: _node, href, children, ...props }) => {
-        if (href?.startsWith('/') && !href.startsWith('//')) {
+        if (!shareBase && href?.startsWith('/') && !href.startsWith('//')) {
           return (
             <a
               href={href}
@@ -394,7 +446,7 @@ function MarkdownView({
         )
       },
     }),
-    [preview],
+    [preview, shareBase],
   )
 
   return (
@@ -405,7 +457,9 @@ function MarkdownView({
     >
       <Markdown
         components={merged}
-        remarkPlugins={[typoraImages, remarkGfm, remarkMath, remarkBreaks, inlineFormatting]}
+        urlTransform={(url, key) => shareBase && key === 'src' && url.startsWith('/media/')
+          ? shareBase + url : defaultUrlTransform(url)}
+        remarkPlugins={[disclosures, typoraImages, remarkGfm, remarkMath, remarkBreaks, inlineFormatting]}
         remarkRehypeOptions={{
           footnoteLabel: '脚注',
           footnoteLabelProperties: {},
@@ -414,11 +468,10 @@ function MarkdownView({
         rehypePlugins={[
           rehypeImageCaptions,
           [rehypeSlug, { prefix: headingPrefix }],
-          [rehypeKatex, { throwOnError: false, strict: 'ignore' }],
-          [rehypeHighlight, { plainText: ['mermaid', 'Mermaid'] }],
+          [rehypeHighlight, { plainText: ['mermaid', 'Mermaid', 'math'] }],
         ]}
       >
-        {body}
+        {separateDetails(body)}
       </Markdown>
     </div>
   )

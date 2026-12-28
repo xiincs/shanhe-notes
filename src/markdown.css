@@ -29,6 +29,23 @@
 .notes-markdown > :last-child {
   margin-bottom: 0;
 }
+.notes-markdown details {
+  margin-block: var(--block-gap, 0.55em);
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding-inline: 0.85em;
+}
+.notes-markdown details > summary {
+  cursor: pointer;
+  display: list-item;
+  padding-block: 0.4em;
+  font-weight: 600;
+  break-after: avoid;
+}
+.notes-markdown details > summary::marker { color: var(--accent) }
+.notes-markdown details > summary:hover { color: var(--accent) }
+.notes-markdown details[open] > summary { border-bottom: 1px solid var(--rule) }
+.notes-markdown details > :not(summary) { margin-block: 0.65em }
 .notes-markdown :is(h1, h2, h3, h4, h5, h6) {
   scroll-margin-top: 10px;
   letter-spacing: -0.018em;

@@ -26,6 +26,10 @@ export function useLocation(): Location {
 }
 
 export function navigate(to: string, options: { replace?: boolean; keepScroll?: boolean } = {}) {
+  if (!base && /^\/share\//.test(to)) {
+    window.location.assign(to)
+    return
+  }
   if (localFiles) {
     // WebView2 can only reload a URL that exists in the bundled site.
     const note = /^\/notes\/(\d+)$/.exec(to)

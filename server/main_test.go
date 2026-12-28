@@ -183,14 +183,14 @@ func TestBacklinks(t *testing.T) {
 func TestMemStoreCRUD(t *testing.T) {
 	s := newMemStore(nil)
 	a, err := s.create(note{Title: "Alpha", Visibility: visibilityPrivate, Tags: []string{"t"}})
-	if err != nil || a.ID != 1 || a.CreatedAt == "" || a.CreatedAt != a.UpdatedAt {
+	if err != nil || a.ID < 1<<52 || a.ID >= 1<<53 || a.CreatedAt == "" || a.CreatedAt != a.UpdatedAt {
 		t.Fatalf("create = %+v, %v", a, err)
 	}
 	if _, err := s.create(note{Title: "alpha"}); err != errConflict {
 		t.Fatalf("duplicate title error = %v", err)
 	}
 	b, err := s.create(note{Title: "Beta"})
-	if err != nil || b.ID != 2 {
+	if err != nil || b.ID < 1<<52 || b.ID >= 1<<53 || a.ID == b.ID {
 		t.Fatalf("create beta = %+v, %v", b, err)
 	}
 	if _, err := s.update(a.ID, note{Title: "Beta"}, a.UpdatedAt); err != errConflict {
@@ -417,8 +417,8 @@ func TestAdminWriteFlow(t *testing.T) {
 func TestAdminMove(t *testing.T) {
 	const v1, v2 = "2099-01-01T00:00:00Z", "2099-01-01T00:00:01Z"
 	db := newMemStore([]note{
-		{Title: "一", Notebook: "旧", Body: " **正文** ", Summary: "正文", Tags: []string{"原标签"}, Visibility: visibilityPrivate, CreatedAt: v1, UpdatedAt: v1},
-		{Title: "二", Body: "[[一]]", Summary: "一", Pinned: true, Visibility: visibilityPublic, CreatedAt: v1, UpdatedAt: v2},
+		{ID: 1, Title: "一", Notebook: "旧", Body: " **正文** ", Summary: "正文", Tags: []string{"原标签"}, Visibility: visibilityPrivate, CreatedAt: v1, UpdatedAt: v1},
+		{ID: 2, Title: "二", Body: "[[一]]", Summary: "一", Pinned: true, Visibility: visibilityPublic, CreatedAt: v1, UpdatedAt: v2},
 	})
 	dir := t.TempDir()
 	if err := db.enableLocal(dir); err != nil {
@@ -636,13 +636,17 @@ func TestSPARoutes(t *testing.T) {
 func TestWikiEditorSource(t *testing.T) {
 	h := newTestServer(t)
 	owner := localLogin(t, h)
+	ids := map[string]string{}
+	for _, n := range decodeNotes(t, doRequest(t, h, "GET", "/api/v1/notes", "", nil)) {
+		ids[n.Title] = strconv.FormatInt(n.ID, 10)
+	}
 	for _, tc := range []struct {
 		cookies []*http.Cookie
 		raw     bool
 	}{{nil, false}, {[]*http.Cookie{owner}, true}} {
-		rec := doRequest(t, h, "GET", "/api/v1/notes/1?raw=1", "", nil, tc.cookies...)
+		rec := doRequest(t, h, "GET", "/api/v1/notes/"+ids["开始之前：如何用好山河笔记"]+"?raw=1", "", nil, tc.cookies...)
 		var n note
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &n) != nil || strings.Contains(n.Body, "[[双链笔记的思路]]") != tc.raw || strings.Contains(n.Body, "](/notes/3)") == tc.raw {
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &n) != nil || strings.Contains(n.Body, "[[双链笔记的思路]]") != tc.raw || strings.Contains(n.Body, "](/notes/"+ids["双链笔记的思路"]+")") == tc.raw {
 			t.Fatalf("raw=%v: %s", tc.raw, rec.Body.String())
 		}
 	}

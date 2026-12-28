@@ -8,6 +8,15 @@ const markdown = new Turndown({
   emDelimiter: '*',
 })
 markdown.use(gfm)
+markdown.addRule('summary', {
+  filter: 'summary',
+  replacement: title => '<summary>' + title.trim() + '</summary>\n\n',
+})
+markdown.addRule('details', {
+  filter: 'details',
+  replacement: (body, node) => '\n\n<details' + (node.hasAttribute('open') ? ' open' : '') +
+    '>\n' + body.trim() + '\n\n</details>\n\n',
+})
 markdown.addRule('codeBlock', {
   filter: 'pre',
   replacement(_, node) {
@@ -33,6 +42,6 @@ export function clipboardMarkdown(data: DataTransfer) {
     const tex = math.querySelector('annotation[encoding="application/x-tex"]')?.textContent
     if (tex) math.replaceWith(math.matches('.katex-display') ? '\n\n$$\n' + tex + '\n$$\n\n' : '$' + tex + '$')
   }
-  if (!root.querySelector('h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,code,table,strong,b,em,i,del,s,a[href],img,hr') && !html.includes('katex')) return ''
+  if (!root.querySelector('details,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,code,table,strong,b,em,i,del,s,a[href],img,hr') && !html.includes('katex')) return ''
   return markdown.turndown(root)
 }

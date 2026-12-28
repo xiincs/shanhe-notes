@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { Ink, type Glyph } from './Ink'
+import { NoteFlags, NoteIcon, statusLabel } from './NoteStatus'
 import { device, storageKey } from './mode'
 import { inbox, parentOf, rebase, volume, within, type VolumeProps } from './Volumes'
 import { basename, buildTree, joinPath, moveError, type TreeChange, type TreeKey } from './treeModel'
@@ -23,6 +24,7 @@ type Props = VolumeProps & {
   importFiles: (files: File[], path: string) => void
   notify: (message: string) => void
   search: () => void
+  share?: (id: number) => void
 }
 
 type Layout = { closed: string[]; order: TreeKey[] }
@@ -36,7 +38,7 @@ function readLayout(): Layout {
 
 const rowButtons = '.branch-open,.leaf'
 export default function Tree({ ref, notes, paths, current, place, go, open, create, max, busy,
-  change, remove, fileAt, importFiles, notify, search }: Props) {
+  change, remove, fileAt, importFiles, notify, search, share }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<Layout>(() => create ? readLayout() : { closed: [], order: [] })
   const [cut, setCut] = useState<TreeKey>()
@@ -170,7 +172,8 @@ export default function Tree({ ref, notes, paths, current, place, go, open, crea
       add('打开笔记', 'page', () => open(key))
       if (create) add(note.pinned ? '取消收藏' : '收藏笔记', 'star', () => change({ kind: 'star', key }), undefined, busy)
       add('复制标题', 'copy', () => copy(note.title), 'Ctrl C')
-      if (!device) add('复制笔记链接', 'link', () => copy(`${location.origin}/notes/${key}`))
+      if (share) add(note.shared ? '管理分享' : '分享笔记', 'share', () => share(key), undefined, busy)
+      if (!device) add(note.visibility === 'public' ? '复制笔记链接' : '复制自用链接', 'link', () => copy(`${location.origin}/notes/${key}`))
       if (create) add('另存私密副本', 'copy', () => duplicate(key), undefined, busy)
     } else {
       if (key) {
@@ -277,10 +280,10 @@ export default function Tree({ ref, notes, paths, current, place, go, open, crea
         const here = !place && id === current
         return <div className="note-row" key={id} data-note-id={id} data-cut={cut === id || undefined} {...drag.row(id)}>
           <button className={'leaf' + (here ? ' here' : '')} aria-current={here ? 'page' : undefined}
-            title={note.title} onClick={() => open(id)}>
-            <Ink name="md" size={15} />
+            title={note.title} aria-description={statusLabel(note)} onClick={() => open(id)}>
+            <NoteIcon note={note} />
             <span>{note.title}</span>
-            {note.pinned && <Ink name="star" size={12} fill="currentColor" />}
+            <NoteFlags note={note} />
           </button>
           {more(note.title)}
         </div>

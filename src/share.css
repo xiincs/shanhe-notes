@@ -1,0 +1,58 @@
+.dialog.share-dialog {
+  margin: 0;
+  color: var(--ink);
+  width: min(420px, 92vw);
+  padding: 20px;
+}
+.share-dialog::backdrop { background: #10192a57; backdrop-filter: blur(2px) }
+.share-dialog header, .share-dialog h2, .share-dialog label,
+.shared-page header, .shared-page header a, .share-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.share-dialog header, .share-meta { justify-content: space-between; margin-bottom: 12px }
+.share-dialog h2 svg { color: var(--accent) }
+.share-dialog strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.share-dialog p { margin: 6px 0 0; line-height: 1.7 }
+.share-dialog label { margin-top: 14px; justify-content: space-between; white-space: nowrap; font-size: 13px }
+.dialog.share-dialog input, .share-dialog select, .share-gate input {
+  margin: 0;
+  width: 77%;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+.share-dialog label :focus, .share-gate input:focus { border-color: var(--accent) }
+.share-dialog footer { margin-top: 20px; flex-wrap: wrap }
+.share-dialog footer button { padding: 8px 10px; white-space: nowrap }
+.share-dialog .revoke { margin-right: auto; color: var(--danger) }
+.share-dialog [role=alert], .share-gate [role=alert] { color: var(--danger) }
+.share-dialog [role=status] { color: var(--accent) }
+.shared-page {
+  height: 100dvh;
+  overflow: auto;
+  --text-size: 16px;
+  --text-family: var(--sans);
+  --leading: 1.8;
+  --block-gap: .9em;
+}
+.shared-page header {
+  padding: 10px max(18px, (100vw - 960px) / 2);
+  border-bottom: 1px solid var(--rule);
+}
+.shared-page header a { font-weight: 650 }
+.shared-page header span { margin-left: auto; font-size: 12px; color: var(--muted) }
+.shared-page article { width: min(780px, 90vw); margin: clamp(24px, 5vw, 56px) auto 20vh }
+.share-meta { overflow-wrap: anywhere; padding-bottom: 16px; border-bottom: 1px solid var(--rule) }
+.share-meta time { font-size: 12px; color: var(--muted); white-space: nowrap }
+.share-toc { margin: 16px 0 28px; background: var(--paper); border-radius: 8px; padding: 10px 16px }
+.share-toc a { display: block; margin-top: 6px; color: var(--accent); overflow-wrap: anywhere }
+.share-gate { width: min(350px, 90vw); margin: 18vh auto; text-align: center }
+.share-gate input, .share-gate button { display: block; width: 100%; margin: 12px 0; padding: 11px }
+.share-gate h1 { font-size: 19px; margin: 14px 0 24px }
+@media print {
+  .shared-page { height: auto; overflow: visible }
+  .shared-page header { display: none }
+}

@@ -1,6 +1,7 @@
 import { Loading } from './Loading'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { FileText, Lock, Search } from './Ink'
+import { Search } from './Ink'
+import { NoteFlags, NoteIcon, statusLabel } from './NoteStatus'
 import { dateLabel, useFetch, type Note } from './data'
 import { navigate } from './router'
 
@@ -106,14 +107,15 @@ export default function SearchDialog({ open, onClose }: { open: boolean; onClose
                     <button
                       type="button"
                       className={'search-result' + (index === active ? ' is-active' : '')}
+                      aria-description={statusLabel(note)}
                       onMouseEnter={() => setActive(index)}
                       onClick={() => choose(note)}
                     >
                       <span className="search-result-icon" aria-hidden="true">
-                        {note.visibility === 'private' ? <Lock size={15} /> : <FileText size={15} />}
+                        <NoteIcon note={note} />
                       </span>
                       <span className="search-result-copy">
-                        <strong>{note.title}</strong>
+                        <strong>{note.title} <NoteFlags note={note} /></strong>
                         <small>{note.summary || '（暂无正文）'}</small>
                       </span>
                       <time dateTime={note.updatedAt}>{dateLabel(note.updatedAt)}</time>

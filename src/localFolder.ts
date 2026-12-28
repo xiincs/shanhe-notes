@@ -1,4 +1,4 @@
-import type { Note, NoteInput } from './data'
+import { randomNoteId, type Note, type NoteInput } from './data'
 import { setDocumentImages } from './Markdown'
 
 const host = window.chrome!.webview!
@@ -15,6 +15,7 @@ type Response = {
   folder: string
   name?: string
   content: string
+  type: string
   body: string
   imageToken: string
   imagePath: string
@@ -57,27 +58,32 @@ async function load(command: string) {
 
 export type LocalDirectory = Pick<Response, 'folder' | 'directories' | 'folders' | 'hasParent'> & { selected: number }
 let directory: LocalDirectory
-// Keep old history and search results from resolving to a different file.
-let offset = 0
+// Native indices are scoped to a listing. Never use them as note IDs.
+const indices = new Map<number, number>()
 function applyListing(listing: Response) {
-  offset += entries.length
+  indices.clear()
   active = 0
   token = ''
   setDocumentImages(token)
   bodies.clear()
   const files = listing.files ?? (listing.names ?? []).map(name => ({ name, folder: '' }))
   const index = listing.selected >= 0 ? listing.selected : files.length ? 0 : -1
-  const selected = index < 0 ? 0 : offset + index + 1
   const { folder, directories, hasParent } = listing
-  directory = {
-    folder, directories, folders: listing.folders ?? listing.directories ?? [], hasParent, selected,
-  }
   const now = new Date().toISOString()
-  entries = files.map((file, i) => ({
-    id: offset + i + 1, title: file.name.replace(/\.(md|markdown)$/i, ''), summary: '', tags: [],
-    notebook: file.folder ?? '', local: true, visibility: 'private', pinned: false,
-    createdAt: now, updatedAt: now,
-  }))
+  entries = files.map((file, i) => {
+    let id = randomNoteId()
+    while (indices.has(id)) id = randomNoteId()
+    indices.set(id, i)
+    return {
+      id, title: file.name.replace(/\.(md|markdown)$/i, ''), summary: '', tags: [],
+      notebook: file.folder ?? '', local: true, visibility: 'private', pinned: false,
+      createdAt: now, updatedAt: now,
+    }
+  })
+  directory = {
+    folder, directories, folders: listing.folders ?? listing.directories ?? [], hasParent,
+    selected: entries[index]?.id ?? 0,
+  }
 }
 
 export async function changeDirectory(command: 'pick' | 'parent' | `child:${number}`) {
@@ -99,7 +105,7 @@ export async function folderApi(path: string, init: RequestInit) {
       const source = entries
       for (const note of source) {
         if (source !== entries || init.signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
-        if (!bodies.has(note.id)) bodies.set(note.id, (await request('read:' + (note.id - offset - 1))).body)
+        if (!bodies.has(note.id)) bodies.set(note.id, (await request('read:' + indices.get(note.id))).body)
       }
     }
     const notes = entries.filter(n => !q || (n.title + '\n' + bodies.get(n.id)).toLowerCase().includes(q))
@@ -115,14 +121,23 @@ export async function folderApi(path: string, init: RequestInit) {
     entry.updatedAt = new Date().toISOString()
   } else if (!init.method || init.method === 'GET') {
     if (url.searchParams.has('raw') && active !== entry.id) {
-      const doc = await load('select:' + (entry.id - offset - 1))
+      const doc = await load('select:' + indices.get(entry.id))
       active = entry.id
       bodies.set(active, doc.content)
     } else if (!bodies.has(entry.id)) {
-      bodies.set(entry.id, (await request('read:' + (entry.id - offset - 1))).body)
+      bodies.set(entry.id, (await request('read:' + indices.get(entry.id))).body)
     }
   } else throw new Error('此操作仅适用于笔记库')
   return { ...entry, body: bodies.get(entry.id), backlinks: [] }
+}
+
+export async function readAsset(path: string) {
+  const parts = path.split(/[?#]/, 1)[0].replaceAll('\\', '/').split('/').map(decodeURIComponent)
+  if (!token || parts.some(p => !p || p === '..' || /[\\/:]/.test(p)))
+    throw new Error('图片不在当前文档目录内，无法读取')
+  const result = await request('asset:' + token + '/' + parts.map(encodeURIComponent).join('/'))
+  const bytes = Uint8Array.from(atob(result.content), c => c.charCodeAt(0))
+  return new File([bytes], parts.at(-1)!, { type: result.type })
 }
 
 export async function storeAsset(file: File) {

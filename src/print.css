@@ -1,0 +1,68 @@
+.desk .print-copy {
+  --ink: #202a36;
+  --accent: #2454a1;
+  --muted: #516071;
+  --rule: #d9e0eb;
+  --line: #d3dae4;
+  --paper: #f4f6fa;
+  --hover: #edf1f6;
+  --card: white;
+  --text-size: 11pt;
+  --leading: 1.65;
+  --text-family: var(--sans);
+  color: var(--ink);
+  background: white;
+  display: flow-root;
+  color-scheme: light;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.print-copy .pdf-toc { margin-bottom: 28px; border-bottom: 1px solid var(--line); padding-bottom: 16px }
+.print-copy .notes-markdown details > summary { display: block }
+.pdf-toc strong { display: block; font-size: 18pt; overflow-wrap: anywhere; line-height: 1.35; margin-bottom: 18px }
+.pdf-toc > div { color: var(--muted); font-weight: bold; margin-bottom: 6px; break-after: avoid }
+.pdf-toc a {
+  display: block;
+  color: var(--accent);
+  font-size: 10.5pt;
+  line-height: 1.5;
+  padding-block: 3px;
+  break-inside: avoid;
+  overflow-wrap: anywhere;
+}
+.pdf-toc a[data-level="1"] { font-weight: 650 }
+.print-copy .notes-markdown .pdf-back {
+  color: var(--muted);
+  white-space: nowrap;
+  font: 9pt var(--sans);
+  margin-left: 12px;
+  text-decoration: none;
+  letter-spacing: 0;
+}
+.print-copy .md-code, .print-copy .md-code-bar {
+  color: var(--ink);
+  background: var(--paper);
+  font-size: 10pt;
+  overflow: visible;
+}
+.print-copy .md-code-bar { border-bottom: 1px solid var(--line); color: var(--muted) }
+.print-copy code span { color: inherit }
+.print-copy code :is(.hljs-keyword, .hljs-literal) { color: #6333a0 }
+.print-copy code :is(.hljs-string, .hljs-number) { color: #12634c }
+.print-copy code .hljs-comment { color: #536274 }
+.print-copy .notes-markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible }
+.print-copy .md-table :is(th, td) { min-width: 0; padding: 4px 7px }
+.print-copy .notes-markdown :is(img, .md-diagram svg) { max-height: 226mm; max-width: 100%; object-fit: contain }
+.print-copy .notes-markdown :is(.md-table, .md-diagram, .katex-display) { overflow: visible }
+.print-copy :is(figure, .md-diagram, .katex-display, tr) { break-inside: avoid }
+@page {
+  size: A4;
+  margin: 16mm 15mm 18mm;
+  @bottom-center { content: counter(page) " / " counter(pages); color: #627186; font: 9pt sans-serif }
+}
+@media print {
+  html, body, #root, .desk:has(.print-copy) { overflow: visible !important; height: auto !important; background: white !important }
+  .desk:has(.print-copy) { display: block !important }
+  .print-copy { position: static !important; width: auto !important; pointer-events: auto }
+  .print-copy .notes-markdown p { orphans: 2; widows: 2 }
+}

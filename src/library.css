@@ -203,8 +203,29 @@
 .leaf > svg:first-child {
   color: var(--muted);
 }
-.leaf svg:nth-child(3) {
+.note-visibility,
+.note-flags,
+.note-flags i {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  vertical-align: middle;
+  color: var(--muted);
+}
+.leaf .note-flags {
   margin-left: auto;
+}
+.note-visibility.globe svg {
+  color: var(--accent);
+}
+.note-flags .shared-flag svg {
+  color: #17866b;
+}
+[data-theme='night'] .note-flags .shared-flag svg {
+  color: #66d4b2;
+}
+.note-flags .pinned-flag svg {
   color: #bf8700;
 }
 .under {

@@ -9,8 +9,8 @@ import (
 
 // Local mode is single-process. Keep private files outside the public web root.
 type localSnapshot struct {
-	NextID int64
 	Notes  map[int64]note
+	Shares map[int64]noteShare `json:",omitempty"`
 }
 
 func (s *memStore) enableLocal(dir string) error {
@@ -29,16 +29,18 @@ func (s *memStore) enableLocal(dir string) error {
 	if err = json.Unmarshal(b, &data); err != nil {
 		return err
 	}
-	if data.Notes == nil || data.NextID < 1 {
+	if data.Notes == nil {
 		return errors.New("invalid local notebook")
 	}
 	for id, n := range data.Notes {
-		if id <= 0 || id >= data.NextID || id != n.ID {
+		if id <= 0 || id != n.ID {
 			return errors.New("invalid local note id")
 		}
 	}
 	s.notes = data.Notes
-	s.nextID = data.NextID
+	if data.Shares != nil {
+		s.shares = data.Shares
+	}
 	return nil
 }
 
@@ -52,7 +54,7 @@ func (s *memStore) persist() error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	err = json.NewEncoder(tmp).Encode(localSnapshot{s.nextID, s.notes})
+	err = json.NewEncoder(tmp).Encode(localSnapshot{Notes: s.notes, Shares: s.shares})
 	if err == nil {
 		err = tmp.Sync()
 	}

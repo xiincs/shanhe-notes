@@ -3,6 +3,9 @@ import { StateField, RangeSet, Transaction, type EditorState, type Range } from 
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import Markdown from './Markdown'
+import Formula from './Formula'
+import { detailsSections, detailsStart, revealSection } from './details'
+import { headings } from './Outline'
 import { inlineMarker, inlinePairs } from './inlineFormat'
 import { CodeActions, fenceAt } from './codeEditing'
 
@@ -94,8 +97,31 @@ function insideImage(state: EditorState, from: number, to: number) {
     (!selection.empty || (selection.head > from && selection.head < to))
 }
 
+// CodeMirror drops widgets outside the viewport and can transfer a DOM node
+// between equal widget instances. Own roots by DOM node, not by descriptor.
+type Mounted = { node: HTMLElement; root: Root; view: EditorView; widget: Typeset }
+const mounted = new WeakMap<HTMLElement, Mounted>()
+const recycled = new WeakMap<EditorView, Mounted[]>()
+const previews = ViewPlugin.define(view => {
+  const pool: Mounted[] = []
+  recycled.set(view, pool)
+  return {
+    destroy() {
+      recycled.delete(view)
+      queueMicrotask(() => pool.splice(0).forEach(item => item.root.unmount()))
+    },
+  }
+})
+
+function formula(text: string, inline: boolean) {
+  const delimiter = inline ? 1 : 2
+  const Wrapper = inline ? 'span' : 'div'
+  return <Wrapper className="notes-markdown notes-markdown--preview">
+    <Formula text={text.slice(delimiter, -delimiter)} display={!inline} />
+  </Wrapper>
+}
+
 class Typeset extends WidgetType {
-  root?: Root
   constructor(
     readonly text: string,
     readonly inline = false,
@@ -107,10 +133,13 @@ class Typeset extends WidgetType {
     return this.text === other.text && this.inline === other.inline && this.exposed === other.exposed
   }
   toDOM(view: EditorView) {
+    const pool = recycled.get(view)
+    const match = pool?.findIndex(item => this.eq(item.widget)) ?? -1
+    if (pool && match >= 0) return pool.splice(match, 1)[0].node
     const node = document.createElement(this.inline ? 'span' : 'div')
     node.className = this.inline ? 'typeset inline' : 'typeset'
     const diagram = diagramHeader.test(this.text.split('\n', 1)[0])
-    const kind = diagram ? 'Mermaid' : this.text.startsWith('$') ? '公式' :
+    const kind = detailsStart.test(this.text) ? '折叠块' : diagram ? 'Mermaid' : this.text.startsWith('$') ? '公式' :
       imageStart.test(this.text) ? '图片' : this.text.includes('|') ? '表格' : ''
     const image = kind === '图片'
     const table = kind === '表格'
@@ -191,7 +220,7 @@ class Typeset extends WidgetType {
       })
       if (image) node.onmousedown = e => e.preventDefault()
       node.onclick = e => {
-        if ((e.target as Element).closest('button, a, td, th')) return
+        if ((e.target as Element).closest('button, a, td, th, summary')) return
         if (image) return run('source')
         if (diagram) return run('edit')
         node.focus({ preventScroll: true })
@@ -211,9 +240,13 @@ class Typeset extends WidgetType {
       <button type="button" className={'object-' + action} title={label} aria-label={label}
         onMouseDown={e => e.preventDefault()} onClick={() => run(action)}>{text}</button>
     )
-    this.root = createRoot(node)
-    this.root.render(<>
-      <Markdown body={this.text} preview />
+    if (kind === '折叠块') node.addEventListener('toggle', () => {
+      if (node.isConnected) view.requestMeasure()
+    }, true)
+    const root = createRoot(node)
+    mounted.set(node, { view, root, node, widget: this })
+    root.render(<>
+      {kind === '公式' ? formula(this.text, this.inline) : <Markdown body={this.text} preview />}
       {kind && !view.state.readOnly && <>
         {table && <>{control('row', '在底部加一行', '＋')}{control('column', '在右侧加一列', '＋')}</>}
         <span className="object-tools">
@@ -223,7 +256,7 @@ class Typeset extends WidgetType {
         </span>
       </>}
     </>)
-    if (!diagram && !this.inline && this.text.includes('|')) {
+    if (table) {
       const observer = new MutationObserver(() => {
         if (!node.querySelector('.notes-markdown')) return
         observer.disconnect()
@@ -233,9 +266,16 @@ class Typeset extends WidgetType {
     }
     return node
   }
-  destroy() {
-    const root = this.root
-    queueMicrotask(() => root?.unmount())
+  destroy(node: HTMLElement) {
+    const entry = mounted.get(node)
+    if (!entry) return
+    const pool = recycled.get(entry.view)
+    if (pool && (node.dataset.object === '公式' || node.dataset.object === '图片')) {
+      pool.push(entry)
+      if (pool.length <= 32) return
+      const expired = pool.shift()!
+      queueMicrotask(() => expired.root.unmount())
+    } else queueMicrotask(() => entry.root.unmount())
   }
 }
 class Task extends WidgetType {
@@ -270,6 +310,8 @@ class ParagraphGap extends WidgetType {
   }
 }
 const paragraphGap = Decoration.replace({ widget: new ParagraphGap(), block: true })
+// Non-inclusive boundaries keep text typed next to a gap editable after map().
+const atomicGap = Decoration.mark({})
 
 const diagramHeader = /^ {0,3}(?:`{3,}|~{3,})[ \t]*mermaid[ \t]*$/i
 
@@ -293,8 +335,21 @@ function blockSet(state: EditorState, editing: number | null = null) {
       Decoration.replace({ widget: new Typeset(text), block: true }).range(from, to),
     )
   }
+  // One widget owns the entire disclosure, including any nested images,
+  // formulas, tables and blank lines. Keep those ranges out of CodeMirror.
+  const sections = detailsSections(doc.toString())
+  let until = 0
+  for (const { from, to } of sections) {
+    if (from < until) continue
+    block(from, to)
+    until = to
+  }
+  let section = 0
   syntaxTree(state).iterate({
     enter(n) {
+      while (section < sections.length && sections[section].to <= n.from) section++
+      const inside = n.name !== 'Document' && section < sections.length && sections[section].from <= n.from
+      if (inside && n.to < sections[section].to) return false
       // Nested blocks can share an end. Only the first blank after the outer block is spacing.
       if (n.type.is('Block') && n.to < doc.length && n.to !== n.node.parent?.to) {
         const end = doc.lineAt(n.to).to
@@ -304,6 +359,7 @@ function blockSet(state: EditorState, editing: number | null = null) {
             ranges.push(paragraphGap.range(next.from, next.to))
         }
       }
+      if (inside) return false
       const ownLine = (n.name === 'HTMLTag' || n.name === 'Image') &&
         doc.lineAt(n.from).from === n.from && doc.lineAt(n.to).to === n.to
       if (
@@ -322,6 +378,7 @@ function blockSet(state: EditorState, editing: number | null = null) {
         return false
       }
       if (n.name === 'Paragraph') {
+        if (!['<', '$'].includes(state.sliceDoc(n.from, n.from + 1))) return
         const body = state.sliceDoc(n.from, n.to)
         if (/^<img\s+[^>]*>$/i.test(body.trim()) || /^\$\$[\s\S]+\$\$$/.test(body)) {
           block(n.from, n.to)
@@ -334,7 +391,7 @@ function blockSet(state: EditorState, editing: number | null = null) {
   const atomic = ranges.map(r => {
     if (r.value !== paragraphGap) return r
     const extra = doc.sliceString(r.to + 1, r.to + 2) === '\n'
-    return paragraphGap.range(r.from - 1, extra ? r.to : r.to + 1)
+    return atomicGap.range(r.from - 1, extra ? r.to : r.to + 1)
   })
   return {
     editing, activeImage,
@@ -342,12 +399,42 @@ function blockSet(state: EditorState, editing: number | null = null) {
     atomic: Decoration.set(atomic, true),
   }
 }
+// A change within the same plain paragraph cannot affect the other block
+// widgets. Check both syntax trees, since edits can create fences and tables.
+function paragraphEdit(tr: Transaction, decorations: ReturnType<typeof Decoration.set>) {
+  let simple = true
+  function paragraph(state: EditorState, from: number, to: number) {
+    const line = state.doc.lineAt(from)
+    if (to > line.to || !line.length || /!\[|<|\$\$/.test(line.text)) return null
+    let node = syntaxTree(state).resolve(line.from, 1)
+    while (node.parent && node.parent.name !== 'Document') node = node.parent
+    return node.name === 'Paragraph' && node.from === line.from && node.to === line.to ? node : null
+  }
+  tr.changes.iterChangedRanges((a, b, c, d) => {
+    if (!simple) return
+    // An edit made in a block dialog may change just one paragraph within
+    // the widget. Its preview must then receive the new Markdown too.
+    decorations.between(a, b, (from, to, decoration) => {
+      if (from < b && to > a && decoration.spec.widget instanceof Typeset) simple = false
+    })
+    if (!simple) return
+    const before = paragraph(tr.startState, a, b)
+    const after = paragraph(tr.state, c, d)
+    if (!before || !after || tr.changes.mapPos(before.from, -1) !== after.from ||
+        tr.changes.mapPos(before.to, 1) !== after.to) simple = false
+  })
+  return simple
+}
+
 const blocks = StateField.define<ReturnType<typeof blockSet>>({
   create: blockSet,
   update(v, tr) {
     const a = tr.startState,
       b = tr.state
     let editing = v.editing
+    if (tr.docChanged && !v.activeImage && editing === null && paragraphEdit(tr, v.decorations)) {
+      return { ...v, decorations: v.decorations.map(tr.changes), atomic: v.atomic.map(tr.changes) }
+    }
     if (tr.selection || tr.docChanged) {
       const { head } = b.selection.main
       const fence = fenceAt(b, head)
@@ -375,6 +462,27 @@ const blocks = StateField.define<ReturnType<typeof blockSet>>({
     EditorView.atomicRanges.of(view => view.state.field(f).atomic),
   ],
 })
+
+// An outline jump must place the caret outside an atomic widget. Once the
+// editor has scrolled it into view, reveal the actual heading inside it.
+export function sectionAnchor(view: EditorView, pos: number) {
+  let anchor = pos
+  view.state.field(blocks, false)?.decorations.between(pos, pos, (from, to, decoration) => {
+    const widget = decoration.spec.widget
+    if (pos <= from || pos >= to || !(widget instanceof Typeset) || !detailsStart.test(widget.text)) return
+    const { doc } = view.state
+    const line = doc.lineAt(pos).number - doc.lineAt(from).number + 1
+    const index = headings(widget.text).findIndex(h => h.line === line)
+    anchor = from
+    requestAnimationFrame(() => {
+      if (view.state.doc !== doc || !view.dom.isConnected) return
+      const block = [...view.dom.querySelectorAll('[data-object="折叠块"]')].find(el => view.posAtDOM(el) === from)
+      const target = block?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index]
+      if (target) revealSection(target)
+    })
+  })
+  return anchor
+}
 
 function textStart(state: EditorState, pos: number) {
   const marker = syntaxTree(state).resolveInner(pos, 1)
@@ -581,13 +689,18 @@ function layout(view: EditorView) {
           const close = node.node.getChildren('LinkMark')[1]
           if (close && state.sliceDoc(from, from + 1) === '[') {
             hide(from, from + 1)
-            hide(close.from, to)
             const url = node.node.getChild('URL')
-            if (url && close.from > from + 1)
+            // Some exported tables of contents escape the opening parenthesis.
+            const escaped = !url && to === close.to
+              ? state.sliceDoc(to, state.doc.lineAt(to).to).match(/^\\\((#[^\s)]+)\)/)
+              : null
+            const href = url ? state.sliceDoc(url.from, url.to) : escaped?.[1]
+            hide(close.from, to + (escaped?.[0].length ?? 0))
+            if (href && close.from > from + 1)
               out.push(
                 Decoration.mark({
                   class: 'ink-link',
-                  attributes: { 'data-link': state.sliceDoc(url.from, url.to) },
+                  attributes: { 'data-link': href },
                 }).range(from + 1, close.from),
               )
             else mark('link', from + 1, close.from)
@@ -644,4 +757,4 @@ const diagramInput = EditorView.domEventHandlers({
   },
 })
 
-export const live = [blocks, inline, diagramClicks, diagramInput]
+export const live = [previews, blocks, inline, diagramClicks, diagramInput]

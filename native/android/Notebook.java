@@ -142,7 +142,7 @@ public final class Notebook extends Activity {
         private String filename;
         private byte[] ready;
         @JavascriptInterface public synchronized void begin(String name) {
-            if (ready!=null || name.length()>180 || !name.matches("[^/\\\\]+\\.(zip|md)")) return;
+            if (ready!=null || name.length()>180 || !name.matches("[^/\\\\]+\\.(zip|md|pdf|svg|png)")) return;
             buffer=new ByteArrayOutputStream();
             filename=name;
         }
@@ -158,7 +158,9 @@ public final class Notebook extends Activity {
             buffer=null;
             runOnUiThread(() -> {
                 Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-                save.setType(filename.endsWith(".zip")?"application/zip":"text/markdown");
+                save.setType(filename.endsWith(".pdf") ? "application/pdf" :
+                    filename.endsWith(".svg") ? "image/svg+xml" : filename.endsWith(".png") ? "image/png" :
+                    filename.endsWith(".zip") ? "application/zip" : "text/markdown");
                 save.putExtra(Intent.EXTRA_TITLE,filename);
                 try {startActivityForResult(save,SAVE);}
                 catch(Exception e){ready=null;notifyUser("无法打开系统保存窗口");}

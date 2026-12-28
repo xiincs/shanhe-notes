@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Ink, type Glyph } from './Ink'
 import { dateLabel, type Note } from './data'
+import { NoteFlags, NoteIcon, statusLabel } from './NoteStatus'
 
 export type Place = { kind: 'all' | 'recent' | 'star' | 'tags' | 'volume'; value?: string }
 export const sections: { kind: Place['kind']; icon: Glyph; label: string }[] = [
@@ -143,12 +144,13 @@ export function IndexPage({
               {kind === 'recent' && !byTitle && (!i || dateLabel(visible[i - 1].updatedAt, true) !== day) && (
                 <h3>{day}</h3>
               )}
-              <button className="index-row" data-note-id={n.id} onClick={() => open(n.id)}>
-                <Ink name={n.pinned ? 'star' : n.visibility === 'private' ? 'lock' : 'page'} />
+              <button className="index-row" data-note-id={n.id} aria-description={statusLabel(n)} onClick={() => open(n.id)}>
+                <NoteIcon note={n} />
                 <span>
                   <strong>{n.title}</strong>
                   <small>{n.summary || '暂无正文'}</small>
                 </span>
+                <NoteFlags note={n} />
                 <span>{volume(n).replaceAll('/', ' / ')}</span>
                 <time>{dateLabel(n.updatedAt)}</time>
               </button>

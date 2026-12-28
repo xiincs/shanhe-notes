@@ -264,6 +264,10 @@ internal sealed class Shanhe : Form
                     return;
                 }
                 if (localMode && cmd == "ready") return;
+                if (localMode && cmd == "library") {
+                    Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = false });
+                    return;
+                }
                 if (cmd.StartsWith("pdf:")) {
                     BeginInvoke(new Action(async () => {
                         try {
@@ -325,7 +329,7 @@ internal sealed class Shanhe : Form
 
     string imageToken;
     static readonly Dictionary<string,string> imageTypes = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
-        {".png","image/png"}, {".jpeg","image/jpeg"}, {".jpg","image/jpeg"},
+        {".png","image/png"}, {".jpeg","image/jpeg"}, {".jpg","image/jpeg"}, {".svg","image/svg+xml"},
         {".gif","image/gif"}, {".webp","image/webp"}, {".bmp","image/bmp"}, {".avif","image/avif"}
     };
 
@@ -459,6 +463,19 @@ internal sealed class Shanhe : Form
     void LocalCommand(string cmd) {
         try {
             if (cmd.StartsWith("image:")) { StoreDocumentImage(cmd.Substring(6)); return; }
+            if (cmd.StartsWith("asset:")) {
+                // Reuse the active document's image-only, no-reparse-point boundary.
+                string mime;
+                using (var image = OpenDocumentImage(new Uri("https://images.shanhe.invalid/" + cmd.Substring(6)), out mime)) {
+                    if (image == null) throw new IOException("无法读取当前文档引用的图片");
+                    if (image.Length > 24 * 1024 * 1024) throw new IOException("图片超过 24 MB");
+                    using (var buffer = new MemoryStream()) {
+                        image.CopyTo(buffer);
+                        Reply(new { type = mime, content = Convert.ToBase64String(buffer.ToArray()) });
+                    }
+                }
+                return;
+            }
             if (cmd == "clean") { localDirty = false; return; }
             if (cmd == "dirty") { localDirty = true; return; }
             if (cmd == "start") {
@@ -574,8 +591,8 @@ internal sealed class Shanhe : Form
                 if (file.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)) continue;
                 var folder = Path.GetDirectoryName(file);
                 var text = File.ReadAllText(file,Encoding.UTF8);
-                // Only resolve referenced raster images below the selected document.
-                foreach(Match m in Regex.Matches(text,@"(?:<img\b[^>]*?\bsrc\s*=\s*[""']|!\[[^\]\n]*\]\(<?)([^""'\r\n<>]+?\.(?:jpg|jpeg|png|gif|webp))(?=[""' >)])", RegexOptions.IgnoreCase)) {
+                // Only resolve referenced images below the selected document.
+                foreach(Match m in Regex.Matches(text,@"(?:<img\b[^>]*?\bsrc\s*=\s*[""']|!\[[^\]\n]*\]\(<?)([^""'\r\n<>]+?\.(?:jpg|jpeg|png|gif|webp|svg))(?=[""' >)])", RegexOptions.IgnoreCase)) {
                     var relative = Uri.UnescapeDataString(m.Groups[1].Value).Replace('\\','/');
                     if (relative.Contains(":") || relative.StartsWith("/") || relative.Contains("..")) continue;
                     var target = folder;
@@ -585,8 +602,7 @@ internal sealed class Shanhe : Form
                         if((!File.Exists(target) && !Directory.Exists(target)) || (File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0) {safe=false;break;}
                     }
                     if (!safe || !File.Exists(target)) continue;
-                    var ext=Path.GetExtension(target).TrimStart('.').ToLowerInvariant();
-                    add(target,relative,"image/"+(ext=="jpg"?"jpeg":ext));
+                    add(target,relative,imageTypes[Path.GetExtension(target)]);
                 }
             }
             var json = new JavaScriptSerializer {MaxJsonLength=128*1024*1024};

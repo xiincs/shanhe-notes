@@ -47,15 +47,16 @@ try {
 
   & $MakeNsis /V2 "/DBUNDLE=$win" "/DOUTPUT=$tmp" "/DICON_FILE=$tmp\notes.ico" "/DDOC_ICON=$tmp\markdown.ico" native\windows\setup.nsi
   Assert-NativeBuild
-  node --input-type=module -e @"
+  # Windows PowerShell strips the quotes in SVG attributes passed via node -e.
+  @'
 import { Resvg } from '@resvg/resvg-js'
 import { readFileSync, writeFileSync } from 'node:fs'
 for (const [name, width] of [['brand', 320], ['notes-wordmark', 640]]) {
   const svg = readFileSync('public/' + name + '.svg', 'utf8').replace('<svg ', '<svg fill="#1f2329" ')
   const image = new Resvg(svg, { fitTo: { mode: 'width', value: width } })
-  writeFileSync(process.argv[1] + '/' + name + '.png', image.render().asPng())
+  writeFileSync(process.argv[2] + '/' + name + '.png', image.render().asPng())
 }
-"@ $tmp
+'@ | node --input-type=module - $tmp
   Assert-NativeBuild
   $wpf = "$fw\WPF"
   & "$fw\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `

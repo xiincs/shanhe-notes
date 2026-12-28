@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,7 @@ func nextRevision(previous string) string {
 }
 
 type store interface {
+	shareStore
 	all() ([]note, error)
 	get(id int64) (note, error)
 	create(n note) (note, error)
@@ -53,6 +55,14 @@ func token(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// Keep the numeric wire format (including old bookmarks) and stay within
+// Number.MAX_SAFE_INTEGER on the web, in WebViews and in IndexedDB.
+func randomNoteID() int64 {
+	var b [8]byte
+	rand.Read(b[:])
+	return (1 << 52) | int64(binary.BigEndian.Uint64(b[:])&((1<<52)-1))
+}
+
 func cloneNote(n note) note {
 	n.Tags = append([]string{}, n.Tags...)
 	return n
@@ -68,18 +78,28 @@ type memStore struct {
 	dir    string
 	mu     sync.RWMutex
 	notes  map[int64]note
-	nextID int64
+	shares map[int64]noteShare
 	media  map[string]memMedia
 }
 
 func newMemStore(seed []note) *memStore {
-	s := &memStore{notes: make(map[int64]note, len(seed)), nextID: 1, media: make(map[string]memMedia)}
+	s := &memStore{notes: make(map[int64]note, len(seed)), media: make(map[string]memMedia), shares: make(map[int64]noteShare)}
 	for _, n := range seed {
-		n.ID = s.nextID
-		s.nextID++
+		if n.ID == 0 {
+			n.ID = s.unusedID()
+		}
 		s.notes[n.ID] = cloneNote(n)
 	}
 	return s
+}
+
+func (s *memStore) unusedID() int64 {
+	for {
+		id := randomNoteID()
+		if _, used := s.notes[id]; !used {
+			return id
+		}
+	}
 }
 
 func (s *memStore) titleTaken(title string, excludeID int64) bool {
@@ -96,6 +116,7 @@ func (s *memStore) all() ([]note, error) {
 	defer s.mu.RUnlock()
 	list := make([]note, 0, len(s.notes))
 	for _, n := range s.notes {
+		n.Shared = s.shares[n.ID].active()
 		list = append(list, cloneNote(n))
 	}
 	sortNotes(list, "")
@@ -109,6 +130,7 @@ func (s *memStore) get(id int64) (note, error) {
 	if !ok {
 		return note{}, errNotFound
 	}
+	n.Shared = s.shares[id].active()
 	return cloneNote(n), nil
 }
 
@@ -119,14 +141,12 @@ func (s *memStore) create(n note) (note, error) {
 		return note{}, errConflict
 	}
 	n = cloneNote(n)
-	n.ID = s.nextID
-	s.nextID++
+	n.ID = s.unusedID()
 	now := nowUTC()
 	n.CreatedAt, n.UpdatedAt = now, now
 	s.notes[n.ID] = n
 	if err := s.persist(); err != nil {
 		delete(s.notes, n.ID)
-		s.nextID--
 		return note{}, err
 	}
 	return cloneNote(n), nil
@@ -154,6 +174,7 @@ func (s *memStore) update(id int64, n note, version string) (note, error) {
 		s.notes[id] = existing
 		return note{}, err
 	}
+	n.Shared = s.shares[id].active()
 	return cloneNote(n), nil
 }
 
@@ -187,6 +208,7 @@ func (s *memStore) move(moves []noteMove) ([]note, error) {
 		previous[i] = s.notes[n.ID]
 		s.notes[n.ID] = n
 		updated[i] = cloneNote(n)
+		updated[i].Shared = s.shares[n.ID].active()
 	}
 	if err := s.persist(); err != nil {
 		for _, n := range previous {
@@ -207,9 +229,14 @@ func (s *memStore) delete(id int64, version string) error {
 		return errStale
 	}
 	old := s.notes[id]
+	share, hadShare := s.shares[id]
 	delete(s.notes, id)
+	delete(s.shares, id)
 	if err := s.persist(); err != nil {
 		s.notes[id] = old
+		if hadShare {
+			s.shares[id] = share
+		}
 		return err
 	}
 	return nil
@@ -250,7 +277,7 @@ func (s *memStore) readMedia(name string) ([]byte, string, bool, error) {
 	return item.data, item.mime, true, nil
 }
 
-var mediaMime = map[string]string{"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+var mediaMime = map[string]string{"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "svg": "image/svg+xml"}
 
 type mysqlStore struct {
 	db *sql.DB
@@ -290,6 +317,17 @@ func openMySQLStore(dsn string, seed []note) (*mysqlStore, error) {
 			return nil, fmt.Errorf("notes database migration: %w", err)
 		}
 	}
+	// Existing IDs never change. Remove the legacy database generator once.
+	var extra string
+	err = db.QueryRowContext(ctx, `SELECT EXTRA FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notes' AND COLUMN_NAME = 'id'`).Scan(&extra)
+	if err == nil && strings.Contains(extra, "auto_increment") {
+		_, err = db.ExecContext(ctx, "ALTER TABLE notes MODIFY id BIGINT UNSIGNED NOT NULL")
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("notes ID migration: %w", err)
+	}
 	s := &mysqlStore{db: db}
 	if err = s.seed(ctx, seed); err != nil {
 		_ = db.Close()
@@ -314,10 +352,7 @@ func (s *mysqlStore) seed(ctx context.Context, seed []note) error {
 		return err
 	}
 	for _, n := range seed {
-		tags, _ := json.Marshal(n.Tags)
-		if _, err = tx.ExecContext(ctx,
-			`INSERT INTO notes (notebook, title, summary, body, tags_json, visibility, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			n.Notebook, n.Title, n.Summary, n.Body, string(tags), n.Visibility, n.Pinned, mysqlTime(n.CreatedAt), mysqlTime(n.UpdatedAt)); err != nil {
+		if _, err = insertNote(ctx, tx, n); err != nil {
 			return err
 		}
 	}
@@ -334,14 +369,15 @@ func mysqlTime(value string) string {
 	return time.Now().UTC().Format("2006-01-02 15:04:05")
 }
 
-const noteSummaryColumns = `id, notebook, title, summary, tags_json, visibility, pinned, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ'), DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%sZ')`
+const noteSummaryColumns = `id, notebook, title, summary, tags_json, visibility, pinned, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ'), DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%sZ'),
+    (share_token IS NOT NULL AND (share_expires = 0 OR share_expires > UNIX_TIMESTAMP()))`
 const noteColumns = noteSummaryColumns + `, body`
 
 func scanNote(row interface{ Scan(...any) error }) (note, error) {
 	var n note
 	var tags string
 	var pinned int
-	if err := row.Scan(&n.ID, &n.Notebook, &n.Title, &n.Summary, &tags, &n.Visibility, &pinned, &n.CreatedAt, &n.UpdatedAt, &n.Body); err != nil {
+	if err := row.Scan(&n.ID, &n.Notebook, &n.Title, &n.Summary, &tags, &n.Visibility, &pinned, &n.CreatedAt, &n.UpdatedAt, &n.Shared, &n.Body); err != nil {
 		return n, err
 	}
 	if tags != "" {
@@ -400,25 +436,34 @@ func isDuplicateColumn(err error) bool {
 func (s *mysqlStore) create(n note) (note, error) {
 	now := nowUTC()
 	n.CreatedAt, n.UpdatedAt = now, now
+	return insertNote(context.Background(), s.db, n)
+}
+
+func insertNote(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, n note) (note, error) {
 	if n.Tags == nil {
 		n.Tags = []string{}
 	}
 	tags, _ := json.Marshal(n.Tags)
-	res, err := s.db.Exec(
-		`INSERT INTO notes (notebook, title, summary, body, tags_json, visibility, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.Notebook, n.Title, n.Summary, n.Body, string(tags), n.Visibility, n.Pinned, mysqlTime(now), mysqlTime(now))
-	if isDuplicate(err) {
-		return note{}, errConflict
+	for range 5 {
+		n.ID = randomNoteID()
+		_, err := db.ExecContext(ctx,
+			`INSERT INTO notes (id, notebook, title, summary, body, tags_json, visibility, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			n.ID, n.Notebook, n.Title, n.Summary, n.Body, string(tags), n.Visibility, n.Pinned, mysqlTime(n.CreatedAt), mysqlTime(n.UpdatedAt))
+		if err == nil {
+			return n, nil
+		}
+		if !isDuplicate(err) {
+			return note{}, err
+		}
+		// Only retry a primary-key collision. The duplicate title itself can
+		// contain the word PRIMARY, so match the key at the end of the error.
+		if !strings.HasSuffix(err.Error(), "'PRIMARY'") && !strings.HasSuffix(err.Error(), ".PRIMARY'") {
+			return note{}, errConflict
+		}
 	}
-	if err != nil {
-		return note{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return note{}, err
-	}
-	n.ID = id
-	return n, nil
+	return note{}, errors.New("could not allocate a note ID")
 }
 
 func (s *mysqlStore) update(id int64, n note, version string) (note, error) {
@@ -432,6 +477,7 @@ func (s *mysqlStore) update(id int64, n note, version string) (note, error) {
 	n.ID = id
 	n.CreatedAt = existing.CreatedAt
 	n.UpdatedAt = nextRevision(existing.UpdatedAt)
+	n.Shared = existing.Shared
 	if n.Tags == nil {
 		n.Tags = []string{}
 	}

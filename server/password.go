@@ -36,9 +36,13 @@ func printPasswordHash() {
 	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) == "" || len(scanner.Bytes()) > 512 {
 		log.Fatal("expected a nonempty password of at most 512 bytes on stdin")
 	}
+	fmt.Println(hashPassword(scanner.Text()))
+}
+
+func hashPassword(password string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	fmt.Printf("%s%x:%x\n", hashPrefix, salt, derive(scanner.Text(), salt))
+	return fmt.Sprintf("%s%x:%x", hashPrefix, salt, derive(password, salt))
 }
 
 func parsePassword(raw string) (passwordHash, error) {
@@ -114,6 +118,15 @@ func (l *loginLimiter) finish(ip string, success bool, now time.Time) {
 	l.global.record(now, 30)
 }
 
+func clientIP(r *http.Request) string {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	// Only the loopback reverse proxy may supply a client address.
+	if real := net.ParseIP(r.Header.Get("X-Real-IP")); loopbackHost(ip) && real != nil {
+		return real.String()
+	}
+	return ip
+}
+
 func (s *server) authPassword(w http.ResponseWriter, r *http.Request) {
 	if s.auth.mode != "standalone" {
 		fail(w, 403, "当前模式不支持站长口令")
@@ -123,11 +136,7 @@ func (s *server) authPassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in, 4096) {
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	// Only the loopback reverse proxy may supply a client address.
-	if real := net.ParseIP(r.Header.Get("X-Real-IP")); loopbackHost(ip) && real != nil {
-		ip = real.String()
-	}
+	ip := clientIP(r)
 	l := &s.auth.attempts
 	if wait := l.begin(ip, time.Now()); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(wait))

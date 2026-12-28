@@ -1,8 +1,9 @@
-import { ApiError, type Session, type Note, type NoteInput, type NotebookMove } from './data'
+import { ApiError, randomNoteId, type Session, type NoteInput, type NotebookMove } from './data'
 import { validPath } from './Volumes'
 import { cloud } from './mode'
-import { cachedProfile, fetchProfile, queueSync, type DeviceProfile, type Replica } from './sync'
+import { cachedProfile, fetchProfile, queueSync, remote, sync, type DeviceProfile, type Replica } from './sync'
 import sample from './sample.json'
+import { svgType } from './image'
 
 let connection: Promise<IDBDatabase> | undefined
 function db() {
@@ -13,13 +14,14 @@ function db() {
       reject(new Error('无法打开本机笔记库'))
     }
     open.onupgradeneeded = () => {
-      const store = open.result.createObjectStore('notes', { keyPath: 'id', autoIncrement: true })
+      const store = open.result.createObjectStore('notes', { keyPath: 'id' })
       store.createIndex('titleKey', 'titleKey', { unique: true })
       open.result.createObjectStore('media')
       if (cloud) return
       const now = new Date().toISOString()
       store.add({
         ...sample,
+        id: randomNoteId(),
         createdAt: now,
         updatedAt: now,
         titleKey: sample.title.toLowerCase(),
@@ -37,6 +39,14 @@ export function request<T>(r: IDBRequest<T>): Promise<T> {
     r.onsuccess = () => resolve(r.result)
     r.onerror = () => reject(r.error)
   })
+}
+
+// Allocate and insert within the same read-write transaction.
+export async function unusedNoteId(store: IDBObjectStore) {
+  for (;;) {
+    const id = randomNoteId()
+    if (await request(store.getKey(id)) === undefined) return id
+  }
 }
 
 export async function transaction<T>(
@@ -115,16 +125,35 @@ export async function deviceApi(path: string, init: RequestInit): Promise<unknow
   }
   if (route === '/api/v1/admin/notes/move' && method === 'POST')
     return moveNotes(JSON.parse(String(init.body)).moves)
+  const share = route.match(/^\/api\/v1\/admin\/notes\/(\d+)\/share$/)
+  if (cloud && share) {
+    const id = Number(share[1])
+    const read = () => transaction('notes', false, store => request<Replica | undefined>(store.get(id)))
+    let local = await read()
+    if (local?.pending && method !== 'DELETE') {
+      await sync()
+      local = await read()
+    }
+    if (!local?.remote || local.deleted || (method === 'PUT' && local.pending))
+      throw new Error('请等待当前笔记同步完成后再分享')
+    const result = await remote<{ active: boolean } | undefined>('admin/notes/' + local.remote + '/share', init)
+    await transaction('notes', true, async store => {
+      const row = await request<Replica | undefined>(store.get(id))
+      if (row && row.remote === local.remote && !!row.shared !== !!result?.active)
+        await request(store.put({ ...row, shared: !!result?.active }))
+    })
+    return result
+  }
   if (route === '/api/v1/admin/media' && method === 'POST') {
     const file = init.body instanceof FormData ? init.body.get('file') : null
-    if (!(file instanceof File) || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+    if (!(file instanceof File) || !['image/jpeg', 'image/png', 'image/webp', svgType].includes(file.type))
       throw new Error('无法保存图片')
     const name =
       '/media/' +
       (cloud ? 'local_' : '') +
       crypto.randomUUID().replaceAll('-', '') +
       '.' +
-      file.type.slice(6).replace('jpeg', 'jpg')
+      (file.type === svgType ? 'svg' : file.type.slice(6).replace('jpeg', 'jpg'))
     await transaction('media', true, (store) => request(store.add(file, name)))
     return { url: name }
   }
@@ -187,9 +216,9 @@ export async function deviceApi(path: string, init: RequestInit): Promise<unknow
     const updatedAt = nextRevision(original?.updatedAt)
     const row = {
       ...input,
-      ...(id ? { id } : {}),
+      id: id || await unusedNoteId(store),
       visibility: cloud ? input.visibility : 'private',
-      ...(cloud && { remote: original?.remote, version: original?.version, pending: true }),
+      ...(cloud && { remote: original?.remote, version: original?.version, shared: original?.shared, pending: true }),
       titleKey: input.title.trim().toLowerCase(),
       createdAt: original?.createdAt || updatedAt,
       updatedAt,
@@ -199,8 +228,8 @@ export async function deviceApi(path: string, init: RequestInit): Promise<unknow
         .trim()
         .slice(0, 140),
     }
-    const newId = await request(store.put(row))
-    return { ...row, id: newId }
+    await request(id ? store.put(row) : store.add(row))
+    return row
   }).then((result) => {
     if (cloud) queueSync()
     return result

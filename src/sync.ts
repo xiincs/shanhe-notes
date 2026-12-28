@@ -1,5 +1,5 @@
 import { ApiError, type Note, type Profile } from './data'
-import { readMedia, request, transaction } from './device'
+import { readMedia, request, transaction, unusedNoteId } from './device'
 import { cloud } from './mode'
 import { images } from './transfer'
 
@@ -85,7 +85,7 @@ async function deviceFetch(path: string, options: RequestInit): Promise<Response
   return response
 }
 
-async function remote<T>(path: string, init: RequestInit = {}, limit = 45000): Promise<T> {
+export async function remote<T>(path: string, init: RequestInit = {}, limit = 45000): Promise<T> {
   const headers = new Headers(init.headers)
   const key = localStorage.getItem(sessionKey)
   if (key && path !== 'exchange') headers.set('Authorization', 'Bearer ' + key)
@@ -131,7 +131,7 @@ const revision = (previous = '') =>
 const rows = () => transaction('notes', false, (store) => request<Replica[]>(store.getAll()))
 
 async function cacheImage(path: string) {
-  if (!/^\/media\/[\w-]{16,32}\.(jpg|png|webp)$/.test(path) || (await readMedia(path))) return path
+  if (!/^\/media\/[\w-]{16,32}\.(jpg|png|webp|svg)$/.test(path) || (await readMedia(path))) return path
   const blob = await remote<Blob>(path.slice(1))
   if (!blob.type.startsWith('image/')) throw new Error('图片下载失败')
   await transaction('media', true, (store) => request(store.put(blob, path)))
@@ -139,7 +139,7 @@ async function cacheImage(path: string) {
 }
 
 async function sendImage(path: string) {
-  if (!/^\/media\/local_[a-f0-9]{32}\.(jpg|png|webp)$/.test(path)) return path
+  if (!/^\/media\/local_[a-f0-9]{32}\.(jpg|png|webp|svg)$/.test(path)) return path
   const alias = await transaction('media', false, (store) =>
     request<string | undefined>(store.get('alias:' + path)),
   )
@@ -156,16 +156,16 @@ async function sendImage(path: string) {
   return url
 }
 
-function replica(n: Note, local?: Replica): Omit<Replica, 'id'> & { id?: number } {
+function replica(n: Note, localId: number, previous?: string): Replica {
   const { id, ...fields } = n
   return {
     ...fields,
-    ...(local && { id: local.id }),
+    id: localId,
     body: n.body || '',
     titleKey: keyOf(n.title),
     remote: id,
     version: n.updatedAt,
-    updatedAt: revision(local?.updatedAt),
+    updatedAt: revision(previous),
   }
 }
 
@@ -197,6 +197,11 @@ async function pull() {
     let changed = false
     for (const n of local) {
       const other = n.remote ? byId.get(n.remote) : undefined
+      if (other && !n.deleted && !!other.shared !== !!n.shared) {
+        n.shared = other.shared
+        await request(store.put(n))
+        changed = true
+      }
       if (n.deleted) {
         if (!other || other.updatedAt !== n.version) {
           await request(store.delete(n.id))
@@ -228,6 +233,7 @@ async function pull() {
         const suffix = ' · 冲突副本 ' + crypto.randomUUID().slice(0, 8)
         n.title = [...n.title].slice(0, 120 - suffix.length).join('') + suffix
         n.visibility = 'private'
+        n.shared = false
         n.remote = undefined
         n.version = undefined
         n.titleKey = keyOf(n.title)
@@ -241,7 +247,8 @@ async function pull() {
     for (const n of snapshot) {
       if (keep.has(n.id)) continue
       const prior = local.find((row) => row.remote === n.id && !row.pending)
-      await request(store.put(replica(n, prior)))
+      const row = replica(n, prior?.id ?? await unusedNoteId(store), prior?.updatedAt)
+      await request(prior ? store.put(row) : store.add(row))
       changed = true
     }
     return { changed, conflicts, missing }
@@ -277,7 +284,7 @@ async function push(n: Replica) {
     if (current.updatedAt !== n.updatedAt || current.deleted) {
       await request(store.put({ ...current, remote: saved.id, version: saved.updatedAt }))
     } else {
-      const clean = replica(saved, n)
+      const clean = replica(saved, n.id, n.updatedAt)
       if (body === n.body && n.title === saved.title && n.body === (saved.body || ''))
         clean.updatedAt = n.updatedAt
       await request(store.put(clean))
