@@ -188,6 +188,10 @@ body .notes-markdown code,
   overflow-wrap: anywhere;
   margin-block: 0;
 }
+/* Keep KaTeX margins inside the block height measured by CodeMirror. */
+.writer .typeset[data-object="公式"]:not(.inline) {
+  display: flow-root;
+}
 .typeset.inline,
 .typeset.inline .notes-markdown,
 .typeset.inline p {

@@ -12,6 +12,7 @@ function Formula({ text, display = false }: { text: string; display?: boolean })
     try {
       html = katex.renderToString(text.trim(), {
         displayMode: display, throwOnError: false, strict: 'ignore', trust: false,
+        macros: { '\\hdots': '\\ldots' },
       })
     } catch {
       return <Tag className="katex-error">{text}</Tag>
