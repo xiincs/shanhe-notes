@@ -5,6 +5,7 @@ import { markdownLanguage, markdown, markdownKeymap } from '@codemirror/lang-mar
 import { live, sectionAnchor, skipParagraphGaps } from './Live'
 import { codeEditing, fenceAt } from './codeEditing'
 import { clipboardMarkdown } from './clipboard'
+import { pasteImages } from './pasteImages'
 import { isImage } from './image'
 import { undo, redo, history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands'
 import { noteSearch } from './noteSearch'
@@ -36,6 +37,7 @@ export default function Writer({
   onChange,
   format,
   onImage,
+  notify,
 }: {
   onPosition: (line: number, column: number) => void
   source: boolean
@@ -46,6 +48,7 @@ export default function Writer({
   onChange: (text: string) => void
   format: (key: string) => void
   onImage: (file: File, pasted?: boolean) => void
+  notify: (message: string) => void
 }) {
   const root = useRef<HTMLDivElement>(null)
   const switchMode = useRef<((source: boolean) => void) | null>(null)
@@ -56,6 +59,7 @@ export default function Writer({
   callbacks.current = { onChange, format, onImage, onWiki, onSelection, onPosition }
   useLayoutEffect(() => {
     const mode = new Compartment()
+    const pasted = pasteImages(notify)
     const multiSelection = new Compartment()
     let frame = 0
     const view = new EditorView({
@@ -127,13 +131,17 @@ export default function Writer({
                 return true
               }
               if (data && !state.readOnly && !state.selection.ranges.some(range => fenceAt(state, range.from))) {
-                const markdown = clipboardMarkdown(data)
+                const plain = data.getData('text/plain')
+                const markdown = clipboardMarkdown(data) || (/!\[.*?\]\(https?:\/\/[^/]+\.q(?:pic|logo)\.cn\//i.test(plain) ? plain : '')
                 if (markdown) {
+                  const text = state.toText(markdown)
+                  const replacement = state.replaceSelection(text)
                   editor.dispatch({
-                    ...state.replaceSelection(markdown),
+                    ...replacement,
                     userEvent: 'input.paste',
                     scrollIntoView: true,
                   })
+                  void pasted.save(editor, text.toString(), editor.state.selection.ranges.map(range => range.head - text.length))
                   return true
                 }
               }
@@ -141,6 +149,7 @@ export default function Writer({
             },
           }),
           EditorView.updateListener.of((update) => {
+            if (update.docChanged) pasted.map(update.changes)
             if (update.selectionSet || update.focusChanged || update.docChanged) {
               cancelAnimationFrame(frame)
               frame = requestAnimationFrame(() => {
@@ -272,6 +281,7 @@ export default function Writer({
       window.removeEventListener('keydown', closeFind)
       cancelAnimationFrame(frame)
       switchMode.current = null
+      pasted.destroy()
       view.destroy()
       handle.current = null
     }

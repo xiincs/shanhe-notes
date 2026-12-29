@@ -108,11 +108,24 @@ function decodeAttribute(value: string) {
   return value.replace(/&(amp|quot|lt|gt|apos|#39);/g, (_, name) => entities[name])
 }
 
+const base64Image = /^data:image\/(?:svg\+xml|png|gif|jpe?g|webp|avif);base64,[a-z0-9+/]+={0,2}$/i
+
+export function escapedImageSource(text: string) {
+  const src = text.match(/^!\[\]\\\((data:[^)]+)\)$/i)?.[1]
+  return src && base64Image.test(src) ? src : undefined
+}
+
 // Accept Typora's image syntax without enabling raw HTML. Discard every
 // attribute except src, alt, title and a bounded numeric zoom percentage.
 function typoraImages() {
-  return (tree: MdNode) => {
+  return (tree: MdNode, file: { value: unknown }) => {
+    const source = String(file.value)
     function visit(node: MdNode) {
+      if (node.type === 'paragraph' && node.children?.length === 1 && node.children[0].type === 'text') {
+        const pos = (node as MdNode & { position?: { start: { offset: number }; end: { offset: number } } }).position
+        const url = pos && escapedImageSource(source.slice(pos.start.offset, pos.end.offset))
+        if (url) Object.assign(node.children[0], { type: 'image', url, alt: '' })
+      }
       // Preserve the document path before Markdown URL encoding and local blob resolution.
       if (node.type === 'image' && node.url)
         Object.assign(node, { data: { hProperties: { 'data-origin': node.url } } })
@@ -459,8 +472,13 @@ function MarkdownView({
     >
       <Markdown
         components={merged}
-        urlTransform={(url, key) => shareBase && key === 'src' && url.startsWith('/media/')
-          ? shareBase + url : defaultUrlTransform(url)}
+        urlTransform={(url, key, node) => {
+          if (key === 'src' && node.tagName === 'img') {
+            if (base64Image.test(url)) return url
+            if (shareBase && url.startsWith('/media/')) return shareBase + url
+          }
+          return defaultUrlTransform(url)
+        }}
         remarkPlugins={[disclosures, typoraImages, remarkGfm, remarkMath, remarkBreaks, inlineFormatting]}
         remarkRehypeOptions={{
           footnoteLabel: '脚注',

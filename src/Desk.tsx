@@ -2496,6 +2496,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
               <Suspense fallback={<Loading>正在排版</Loading>}>
                 {owner && !reading ? (
                   <Writer
+                    notify={toast}
                     key={generation}
                     source={source}
                     value={draft.body}

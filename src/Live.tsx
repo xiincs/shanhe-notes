@@ -2,7 +2,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { StateField, RangeSet, Transaction, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
-import Markdown from './Markdown'
+import Markdown, { escapedImageSource } from './Markdown'
 import Formula from './Formula'
 import { detailsSections, detailsStart, revealSection } from './details'
 import { headings } from './Outline'
@@ -411,9 +411,9 @@ function blockSet(state: EditorState, editing: number | null = null, exposedAt?:
         return false
       }
       if (n.name === 'Paragraph') {
-        if (!['<', '$'].includes(state.sliceDoc(n.from, n.from + 1))) return
+        if (!['<', '$', '!'].includes(state.sliceDoc(n.from, n.from + 1))) return
         const body = state.sliceDoc(n.from, n.to)
-        if (/^<img\s+[^>]*>$/i.test(body.trim()) || /^\$\$[\s\S]+\$\$$/.test(body)) {
+        if (escapedImageSource(body) || /^<img\s+[^>]*>$/i.test(body.trim()) || /^\$\$[\s\S]+\$\$$/.test(body)) {
           block(n.from, n.to)
           return false
         }

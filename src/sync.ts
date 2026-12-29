@@ -131,7 +131,7 @@ const revision = (previous = '') =>
 const rows = () => transaction('notes', false, (store) => request<Replica[]>(store.getAll()))
 
 async function cacheImage(path: string) {
-  if (!/^\/media\/[\w-]{16,32}\.(jpg|png|webp|svg)$/.test(path) || (await readMedia(path))) return path
+  if (!/^\/media\/[\w-]{16,32}\.(jpg|png|webp|gif|svg)$/.test(path) || (await readMedia(path))) return path
   const blob = await remote<Blob>(path.slice(1))
   if (!blob.type.startsWith('image/')) throw new Error('图片下载失败')
   await transaction('media', true, (store) => request(store.put(blob, path)))
@@ -139,7 +139,7 @@ async function cacheImage(path: string) {
 }
 
 async function sendImage(path: string) {
-  if (!/^\/media\/local_[a-f0-9]{32}\.(jpg|png|webp|svg)$/.test(path)) return path
+  if (!/^\/media\/local_[a-f0-9]{32}\.(jpg|png|webp|gif|svg)$/.test(path)) return path
   const alias = await transaction('media', false, (store) =>
     request<string | undefined>(store.get('alias:' + path)),
   )

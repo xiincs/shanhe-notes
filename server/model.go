@@ -37,7 +37,7 @@ var (
 	mdLineStart = regexp.MustCompile(`(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|[0-9]+\.[ \t]+)`)
 	htmlTag     = regexp.MustCompile(`<[^>]+>`)
 	spaces      = regexp.MustCompile(`\s+`)
-	mediaName   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,32}\.(jpg|png|webp|svg)$`)
+	mediaName   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,32}\.(jpg|png|webp|gif|svg)$`)
 )
 
 type note struct {

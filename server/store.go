@@ -277,7 +277,7 @@ func (s *memStore) readMedia(name string) ([]byte, string, bool, error) {
 	return item.data, item.mime, true, nil
 }
 
-var mediaMime = map[string]string{"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "svg": "image/svg+xml"}
+var mediaMime = map[string]string{"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml"}
 
 type mysqlStore struct {
 	db *sql.DB

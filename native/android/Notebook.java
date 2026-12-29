@@ -18,6 +18,35 @@ import java.util.Locale;
 
 public final class Notebook extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
+    private static WebResourceResponse downloadWechat(String raw) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            if (raw == null || raw.length() > 4096 ||
+                !raw.matches("https://(?:(?:mmecoa|mmbiz)\\.qpic|(?:mmbiz|wx|thirdwx)\\.qlogo)\\.cn/.*"))
+                throw new IOException();
+            conn = (java.net.HttpURLConnection)new java.net.URL(raw).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            if (conn.getResponseCode() != 200 || conn.getContentType() == null) throw new IOException();
+            String mime = conn.getContentType().split(";")[0].trim().toLowerCase(Locale.ROOT);
+            if (!mime.matches("image/(gif|png|jpeg|webp)")) throw new IOException();
+            try (InputStream input = conn.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[32768];
+                int n;
+                while ((n = input.read(buffer)) > 0) {
+                    if (out.size() + n > 20 * 1024 * 1024) throw new IOException();
+                    out.write(buffer, 0, n);
+                }
+                return new WebResourceResponse(mime, null, new ByteArrayInputStream(out.toByteArray()));
+            }
+        } catch (IOException ex) {
+            return new WebResourceResponse("text/plain", "UTF-8", null);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
     private static final int OPEN = 41, SAVE = 42;
     private WebView web;
     private android.widget.ImageView launch;
@@ -93,6 +122,8 @@ public final class Notebook extends Activity {
                     uri.getEncodedPath().startsWith("/api/v1/device/")) return null;
                 if (!local(uri)) return new WebResourceResponse("text/plain","UTF-8",null);
                 String path = uri.getPath();
+                if ("/api/v1/admin/wechat-image".equals(path) && "POST".equals(req.getMethod()) && !req.isForMainFrame())
+                    return downloadWechat(uri.getQueryParameter("url"));
                 if(path==null || path.contains("..") || path.contains("\\")) return new WebResourceResponse("text/plain","UTF-8",null);
                 String file = req.isForMainFrame() ? "index.html" : path.substring(1);
                 String ext=file.substring(file.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);

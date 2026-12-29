@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -116,6 +117,7 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/v1/shares/{token}", s.sharedNote)
 	m.HandleFunc("POST /api/v1/shares/{token}", s.sharedNote)
 	m.HandleFunc("GET /api/v1/shares/{token}/media/{name}", s.sharedNote)
+	m.HandleFunc("POST /api/v1/admin/wechat-image", s.wechatImage)
 	m.HandleFunc("POST /api/v1/admin/media", s.adminMedia)
 	m.HandleFunc("GET /media/{name}", s.media)
 	m.HandleFunc("GET /downloads/{name}", s.downloadFile)
@@ -375,6 +377,12 @@ func (s *server) adminDelete(w http.ResponseWriter, r *http.Request) {
 
 func imageExtension(data []byte) (string, error) {
 	switch http.DetectContentType(data) {
+	case "image/gif":
+		cfg, err := gif.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width > 10000 || cfg.Height > 10000 {
+			return "", errors.New("无法识别这张图片")
+		}
+		return "gif", nil
 	case "image/jpeg":
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 		if err != nil || cfg.Width > 10000 || cfg.Height > 10000 {
@@ -396,7 +404,7 @@ func imageExtension(data []byte) (string, error) {
 	if validSVG(data) {
 		return "svg", nil
 	}
-	return "", errors.New("仅支持 JPG、PNG、WebP 或不含脚本的 SVG 图片")
+	return "", errors.New("仅支持 JPG、PNG、GIF、WebP 或不含脚本的 SVG 图片")
 }
 
 // Validate XML without ever re-encoding it. The response is also sandboxed

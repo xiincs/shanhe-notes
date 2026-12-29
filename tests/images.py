@@ -1,5 +1,6 @@
 """Exercise image selection and conversion in an isolated editor."""
 import os
+from base64 import b64encode, b64decode
 from io import BytesIO
 from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
@@ -84,11 +85,58 @@ def exercise_wechat(page):
     page.keyboard.press('Control+a')
     content.evaluate("""el => {
         const data = new DataTransfer()
-        data.setData('text/html', '<p><img src="placeholder.gif" data-src="https://mmecoa.qpic.cn/a/640?wx_fmt=png&amp;from=appmsg#imgIndex=1"></p><p>end</p>')
+        data.setData('text/html', '<p><img alt="Image" src="placeholder.gif" data-src="https://mmecoa.qpic.cn/a/640?wx_fmt=png&amp;from=appmsg#imgIndex=1"></p><p>end</p>')
         el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}))
     }""")
     expect(content.locator('.typeset img')).to_be_visible()
     assert requests and all(value is None for value in requests), requests
+    page.get_by_label('切换源码模式', exact=True).click()
+    expect(content).to_contain_text('![](https://mmecoa.qpic.cn/')
+
+
+def exercise_image_download(page):
+    page.route('**/*', respond)
+    page.route('**/api/v1/notes/2*', lambda route: route.fulfill(json={**NOTES[1], 'body': 'start'}))
+    downloads = []
+    uploads = []
+    page.route('**/api/v1/admin/wechat-image?*', lambda route: downloads.append(route))
+    def upload(route):
+        uploads.append(route.request.post_data_buffer)
+        route.fulfill(json={'url': '/media/abcdefghijklmnop.gif'})
+    page.route('**/api/v1/admin/media', upload)
+    page.goto(ORIGIN + '/notes/2')
+    content = page.locator('.cm-content')
+    expect(content).to_be_visible()
+    page.get_by_label('切换源码模式', exact=True).click()
+    content.click()
+    page.keyboard.press('Control+a')
+    content.evaluate("""el => {
+        const data = new DataTransfer()
+        data.setData('text/html', '<p><img alt="Image" src="https://mmecoa.qpic.cn/a#imgIndex=1"></p><p><img alt="caption" src="https://mmecoa.qpic.cn/a#imgIndex=2"></p><p>end</p>')
+        el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}))
+    }""")
+    page.keyboard.press('Control+Home')
+    page.keyboard.type('prefix ')
+    assert len(downloads) == 1
+    gif = b64decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==')
+    downloads[0].fulfill(content_type='image/gif', body=gif)
+    expect(content).to_contain_text('prefix ![](/media/abcdefghijklmnop.gif)')
+    expect(content).to_contain_text('![caption](/media/abcdefghijklmnop.gif)')
+    assert len(uploads) == 1 and gif in uploads[0]
+
+
+def exercise_data_images(page):
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="20"/></svg>'
+    src = 'data:image/svg+xml;base64,' + b64encode(svg).decode()
+    body = f'start\n\n![]({src})\n\n![]\\({src})\n\nend'
+    page.route('**/*', respond)
+    page.route('**/api/v1/notes/2*', lambda route: route.fulfill(json={**NOTES[1], 'body': body}))
+    page.goto(ORIGIN + '/notes/2')
+    images = page.locator('.cm-content .typeset img')
+    expect(images).to_have_count(2)
+    for image in images.all():
+        expect(image).to_have_js_property('naturalWidth', 40)
+        expect(image).to_have_js_property('naturalHeight', 40)
 
 
 if __name__ == '__main__':
@@ -101,6 +149,8 @@ if __name__ == '__main__':
         exercise(page)
         exercise_svg_import(page)
         exercise_wechat(browser.new_page(service_workers='block'))
+        exercise_data_images(browser.new_page(service_workers='block'))
+        exercise_image_download(browser.new_page(service_workers='block'))
         browser.close()
     assert not errors, errors
     print('PASS: image selection, zoom, undo, syntax switching, removal and SVG ZIP import')

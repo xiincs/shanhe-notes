@@ -161,9 +161,12 @@ export function clipboardMarkdown(data: DataTransfer) {
   const root = template.content
   if (root.querySelector('.cm-content,.cm-line')) return ''
   const hasMath = preserveFormulas(root)
-  for (const image of root.querySelectorAll('img[data-src]')) {
-    const source = image.getAttribute('data-src')!.trim()
+  for (const image of root.querySelectorAll('img')) {
+    const source = image.dataset.src?.trim() ?? ''
     if (isWechatImage(source)) image.setAttribute('src', source)
+    if (image.alt.trim() === 'Image' && isWechatImage(image.getAttribute('src')?.trim() ?? '')) {
+      image.alt = ''
+    }
   }
   root.querySelectorAll('script,style,button,[hidden]').forEach(node => node.remove())
   if (!root.querySelector('details,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,code,table,strong,b,em,i,del,s,a[href],img,hr') && !hasMath) return ''

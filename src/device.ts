@@ -146,7 +146,7 @@ export async function deviceApi(path: string, init: RequestInit): Promise<unknow
   }
   if (route === '/api/v1/admin/media' && method === 'POST') {
     const file = init.body instanceof FormData ? init.body.get('file') : null
-    if (!(file instanceof File) || !['image/jpeg', 'image/png', 'image/webp', svgType].includes(file.type))
+    if (!(file instanceof File) || !['image/jpeg', 'image/png', 'image/webp', 'image/gif', svgType].includes(file.type))
       throw new Error('无法保存图片')
     const name =
       '/media/' +

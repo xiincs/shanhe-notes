@@ -54,6 +54,7 @@ export async function storeImage(file: File) {
     isSvg(file) ? await prepareSvg(file, 24 * 1024 * 1024) : file,
   )
   const preserve =
+    file.type === 'image/gif' && file.size <= 8 * 1024 * 1024 ||
     device && !isSvg(file) && file.size <= 8 * 1024 * 1024 && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type)
   if (preserve) {
     // Keep the original bytes for local diagrams, including small text.
@@ -139,12 +140,25 @@ async function copyToLibrary(source: Pick<NoteInput, 'title' | 'body' | 'tags'>,
 
 // Preserve code samples and the original <img> markup. Only rewrite the URL.
 export async function images(body: string, replace: (url: string) => Promise<string>) {
+  let result = ''
+  let cursor = 0
+  for (const { url, from } of imageReferences(body)) {
+    result += body.slice(cursor, from) + await replace(url)
+    cursor = from + url.length
+  }
+  return result + body.slice(cursor)
+}
+
+export function* imageReferences(body: string) {
+  let offset = 0
   let fence = ''
   const lines = body.split('\n')
   const image =
     /(`+)[^`]*?\1|!\[[^\]\n]*\]\(\s*(?:<([^>]+)>|([^\s)]+))|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
+    const start = offset
+    offset += line.length + 1
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)
     if (marker) {
       if (!fence) fence = marker[1]
@@ -152,16 +166,12 @@ export async function images(body: string, replace: (url: string) => Promise<str
       continue
     }
     if (fence || !/!\[|<img/i.test(line)) continue
-    for (const m of [...line.matchAll(image)].reverse()) {
+    for (const m of line.matchAll(image)) {
       const url = m[2] || m[3] || m[4]
       if (!url) continue
-      const replacement = await replace(url)
-      if (replacement === url) continue
-      const from = m.index! + m[0].lastIndexOf(url)
-      lines[i] = lines[i].slice(0, from) + replacement + lines[i].slice(from + url.length)
+      yield { url, from: start + m.index! + m[0].lastIndexOf(url) }
     }
   }
-  return lines.join('\n')
 }
 
 export async function exportZip(docs: DocumentFile[], name: string, target = chooseFile(fileName(name) + '.zip')) {
@@ -182,7 +192,7 @@ export async function exportZip(docs: DocumentFile[], name: string, target = cho
     const resolved = new Map<string, string>()
     const text = await images(body, async (url) => {
       const relative = localFiles && !/^(?:[a-z]+:|\/|#)/i.test(url)
-      if (!relative && !/^\/media\/[A-Za-z0-9_-]+\.(png|jpg|webp|svg)$/.test(url) && url !== '/network.svg') return url
+      if (!relative && !/^\/media\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif|svg)$/.test(url) && url !== '/network.svg') return url
       if (resolved.has(url)) return resolved.get(url)!
       let blob: Blob | undefined
       if (relative) blob = await (await import('./localFolder')).readAsset(url)
@@ -193,7 +203,7 @@ export async function exportZip(docs: DocumentFile[], name: string, target = cho
       }
       if (!blob) throw new Error('未找到图片 ' + url)
       const original =
-        blob instanceof File && /^[\p{L}\p{N}_.-]+\.(png|jpg|jpeg|webp|svg)$/iu.test(blob.name) ? blob.name : ''
+        blob instanceof File && /^[\p{L}\p{N}_.-]+\.(png|jpg|jpeg|webp|gif|svg)$/iu.test(blob.name) ? blob.name : ''
       const fallback = relative ? 'image-' + resolved.size + '.' + (blob as File).name.split('.').pop() : url.split('/').pop()
       let path = 'assets/' + (original || fallback)
       if (entries[folder + path]) path = 'assets/' + fallback

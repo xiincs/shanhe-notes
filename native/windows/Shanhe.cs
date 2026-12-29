@@ -272,6 +272,20 @@ internal sealed class Shanhe : Form
                 e.Handled = true;
                 if (e.IsUserInitiated) External(e.Uri);
             };
+            view.AddWebResourceRequestedFilter("https://wechat.shanhe.invalid/*", CoreWebView2WebResourceContext.All);
+            view.WebResourceRequested += async delegate(object senderImage, CoreWebView2WebResourceRequestedEventArgs e) {
+                const string prefix = "https://wechat.shanhe.invalid/image?url=";
+                if (e.Request.Method != "GET" || !e.Request.Uri.StartsWith(prefix, StringComparison.Ordinal)) return;
+                var deferred = e.GetDeferral();
+                try {
+                    var url = Uri.UnescapeDataString(e.Request.Uri.Substring(prefix.Length));
+                    var result = await System.Threading.Tasks.Task.Run(() => DownloadWechat(url));
+                    e.Response = env.CreateWebResourceResponse(result.Item2, 200, "OK",
+                        "Content-Type: " + result.Item1 + "\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: " + Origin + "\r\nX-Content-Type-Options: nosniff");
+                } catch {
+                    e.Response = env.CreateWebResourceResponse(null, 502, "Download failed", "Cache-Control: no-store");
+                } finally { deferred.Complete(); }
+            };
             if (localMode) {
                 view.AddWebResourceRequestedFilter("https://images.shanhe.invalid/*", CoreWebView2WebResourceContext.Image);
                 view.WebResourceRequested += delegate(object imageSender, CoreWebView2WebResourceRequestedEventArgs request) {
@@ -517,6 +531,30 @@ internal sealed class Shanhe : Form
         if (new FileInfo(path).Length > 8 * 1024 * 1024)
             throw new IOException("本地编辑支持 8 MB 以内的文件。");
         return File.ReadAllBytes(path);
+    }
+
+    static Tuple<string,MemoryStream> DownloadWechat(string url) {
+        var uri = new Uri(url);
+        if (url.Length > 4096 || uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
+            !Regex.IsMatch(uri.Host, @"^(?:(?:mmecoa|mmbiz)\.qpic|(?:mmbiz|wx|thirdwx)\.qlogo)\.cn$"))
+            throw new IOException();
+        var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(uri);
+        req.AllowAutoRedirect = false;
+        req.Timeout = req.ReadWriteTimeout = 15000;
+        using (var res = (System.Net.HttpWebResponse)req.GetResponse())
+        using (var input = res.GetResponseStream()) {
+            string mime = res.ContentType.Split(';')[0].Trim().ToLowerInvariant();
+            if ((int)res.StatusCode != 200 || !Regex.IsMatch(mime, "^image/(gif|png|webp|jpeg)$")) throw new IOException();
+            var output = new MemoryStream();
+            var buffer = new byte[32768];
+            int n;
+            while ((n = input.Read(buffer, 0, buffer.Length)) > 0) {
+                if (output.Length + n > 20 * 1024 * 1024) throw new IOException();
+                output.Write(buffer, 0, n);
+            }
+            output.Position = 0;
+            return Tuple.Create(mime, output);
+        }
     }
 
     void StoreDocumentImage(string command) {
