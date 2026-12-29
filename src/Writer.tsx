@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { EditorView, drawSelection, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { EditorState, Compartment, Transaction } from '@codemirror/state'
 import { markdownLanguage, markdown, markdownKeymap } from '@codemirror/lang-markdown'
-import { live, sectionAnchor, skipParagraphGaps } from './Live'
+import { inBlockSource, live, sectionAnchor, skipParagraphGaps } from './Live'
 import { codeEditing, fenceAt } from './codeEditing'
 import { clipboardMarkdown } from './clipboard'
 import { pasteImages } from './pasteImages'
@@ -156,7 +156,8 @@ export default function Writer({
                 const selection = view.state.selection.main
                 const line = view.state.doc.lineAt(selection.head)
                 callbacks.current.onPosition(line.number, selection.head - line.from + 1)
-                const rect = view.hasFocus && !selection.empty ? view.coordsAtPos(selection.from) : null
+                const rect = view.hasFocus && !selection.empty && !inBlockSource(view.state, selection.from)
+                  ? view.coordsAtPos(selection.from) : null
                 callbacks.current.onSelection(rect ? {
                   x: rect.left,
                   y: rect.top,

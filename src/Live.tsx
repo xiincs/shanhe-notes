@@ -1,5 +1,5 @@
 import { createRoot, type Root } from 'react-dom/client'
-import { StateField, RangeSet, Transaction, type EditorState, type Range } from '@codemirror/state'
+import { StateEffect, StateField, RangeSet, Transaction, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import Markdown, { escapedImageSource } from './Markdown'
@@ -351,10 +351,16 @@ const diagramHeader = /^ {0,3}(?:`{3,}|~{3,})[ \t]*mermaid[ \t]*$/i
 
 const displayFormula = /^\$\$[\s\S]*?\$\$$/
 
-function formulaAt(state: EditorState, head: number) {
-  let node = syntaxTree(state).resolveInner(head, 1)
+export function inBlockSource(state: EditorState, pos: number) {
+  return !!fenceAt(state, pos) || !!formulaAt(state, pos, state.field(blocks, false)?.editing)
+}
+
+const finishFormula = StateEffect.define<null>()
+
+function formulaAt(state: EditorState, head: number, active: number | null = null) {
+  let node = syntaxTree(state).resolveInner(head, active !== null && head > active ? -1 : 1)
   while (node.parent && node.name !== 'Paragraph') node = node.parent
-  if (node.name === 'Paragraph' && head > node.from && head < node.to &&
+  if (node.name === 'Paragraph' && (active === node.from || (head > node.from && head < node.to)) &&
       state.sliceDoc(node.from, node.from + 2) === '$$' && displayFormula.test(state.sliceDoc(node.from, node.to))) {
     return node
   }
@@ -431,7 +437,8 @@ function blockSet(state: EditorState, editing: number | null = null, exposedAt?:
       if (n.name === 'Paragraph') {
         if (!['<', '$', '!'].includes(state.sliceDoc(n.from, n.from + 1))) return
         const body = state.sliceDoc(n.from, n.to)
-        if (escapedImageSource(body) || /^<img\s+[^>]*>$/i.test(body.trim()) || /^\$\$[\s\S]+\$\$$/.test(body)) {
+        if (escapedImageSource(body) || /^<img\s+[^>]*>$/i.test(body.trim()) ||
+            (editing !== n.from && displayFormula.test(body))) {
           block(n.from, n.to)
           return false
         }
@@ -491,8 +498,9 @@ const blocks = StateField.define<ReturnType<typeof blockSet>>({
       const fence = fenceAt(b, head)
       // Keep diagram previews intact when the caret is on the outside edge.
       editing = fence && head > fence.first.from && head < fence.end && diagramHeader.test(fence.first.text)
-        ? fence.first.from : formulaAt(b, head)?.from ?? null
+        ? fence.first.from : formulaAt(b, head, editing)?.from ?? null
     }
+    if (tr.effects.some(effect => effect.is(finishFormula))) editing = null
     if (tr.selection && !tr.docChanged) {
       const { from } = b.selection.main
       const active = v.activeImage
@@ -614,7 +622,8 @@ function layout(view: EditorView) {
   function line(name: string, pos: number) {
     out.push(Decoration.line({ class: 'ink-' + name }).range(pos))
   }
-  const equation = state.field(blocks).editing === null ? undefined : formulaAt(state, state.selection.main.head)
+  const editing = state.field(blocks).editing
+  const equation = editing === null ? undefined : formulaAt(state, state.selection.main.head, editing)
   for (const visible of view.visibleRanges) {
     const first = state.doc.lineAt(visible.from).number,
       last = state.doc.lineAt(visible.to).number
@@ -791,7 +800,8 @@ const inline = ViewPlugin.define(
   (view) => ({
     ranges: layout(view),
     update(u) {
-      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state))
+      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state) ||
+          u.startState.field(blocks).editing !== u.state.field(blocks).editing)
         this.ranges = layout(u.view)
     },
   }),
@@ -807,10 +817,10 @@ const blockClicks = ViewPlugin.define(view => {
     const target = event.target
     if (!(target instanceof Element) || view.state.field(blocks).editing === null) return
     if (view.dom.contains(target) && target.closest('.ink-code-row, .ink-fence-start, .ink-fence-end, .code-language')) return
-    const equation = formulaAt(view.state, view.state.selection.main.head)
+    const equation = formulaAt(view.state, view.state.selection.main.head, view.state.field(blocks).editing)
     if (equation) {
       if (view.dom.contains(target) && target.closest('.ink-formula-source')) return
-      view.dispatch({ selection: { anchor: equation.to } })
+      view.dispatch({ selection: { anchor: equation.to }, effects: finishFormula.of(null) })
       return
     }
     const fence = fenceAt(view.state, view.state.selection.main.head)
