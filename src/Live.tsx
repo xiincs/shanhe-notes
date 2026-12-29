@@ -163,6 +163,7 @@ class Typeset extends WidgetType {
     if (pool && match >= 0) return pool.splice(match, 1)[0].node
     const node = document.createElement(this.inline ? 'span' : 'div')
     node.className = this.inline ? 'typeset inline' : 'typeset'
+    const equation = !this.inline && this.text.startsWith('$$')
     const diagram = diagramHeader.test(this.text.split('\n', 1)[0])
     const kind = detailsStart.test(this.text) ? '折叠块' : diagram ? 'Mermaid' : this.text.startsWith('$') ? '公式' :
       imageStart.test(this.text) ? '图片' : this.text.includes('|') ? '表格' : ''
@@ -187,6 +188,12 @@ class Typeset extends WidgetType {
       }
       if (action === 'select') return node.focus({ preventScroll: true })
       if (action === 'edit') {
+        if (equation) {
+          const offset = value.startsWith('$$\n') ? 3 : 2
+          view.dispatch({ selection: { anchor: from + offset }, scrollIntoView: true })
+          view.focus()
+          return
+        }
         if (diagram) {
           const first = view.state.doc.lineAt(from)
           const empty = first.to + 1 === view.state.doc.lineAt(to).from
@@ -243,11 +250,11 @@ class Typeset extends WidgetType {
         if (detail.action === 'read') detail.source = this.text
         else run(detail.action, detail.row, detail.column, detail.replacement)
       })
-      if (image) node.onmousedown = e => e.preventDefault()
+      if (image || equation) node.onmousedown = e => e.preventDefault()
       node.onclick = e => {
         if ((e.target as Element).closest('button, a, td, th, summary')) return
         if (image) return run('source')
-        if (diagram) return run('edit')
+        if (diagram || equation) return run('edit')
         node.focus({ preventScroll: true })
         if (e.detail === 2) run('edit')
       }
@@ -341,6 +348,17 @@ const quoteGap = Decoration.replace({ widget: new ParagraphGap(true), block: tru
 const atomicGap = Decoration.mark({})
 
 const diagramHeader = /^ {0,3}(?:`{3,}|~{3,})[ \t]*mermaid[ \t]*$/i
+
+const displayFormula = /^\$\$[\s\S]*?\$\$$/
+
+function formulaAt(state: EditorState, head: number) {
+  let node = syntaxTree(state).resolveInner(head, 1)
+  while (node.parent && node.name !== 'Paragraph') node = node.parent
+  if (node.name === 'Paragraph' && head > node.from && head < node.to &&
+      state.sliceDoc(node.from, node.from + 2) === '$$' && displayFormula.test(state.sliceDoc(node.from, node.to))) {
+    return node
+  }
+}
 
 function blockSet(state: EditorState, editing: number | null = null, exposedAt?: number) {
   const { doc } = state
@@ -473,7 +491,7 @@ const blocks = StateField.define<ReturnType<typeof blockSet>>({
       const fence = fenceAt(b, head)
       // Keep diagram previews intact when the caret is on the outside edge.
       editing = fence && head > fence.first.from && head < fence.end && diagramHeader.test(fence.first.text)
-        ? fence.first.from : null
+        ? fence.first.from : formulaAt(b, head)?.from ?? null
     }
     if (tr.selection && !tr.docChanged) {
       const { from } = b.selection.main
@@ -596,11 +614,16 @@ function layout(view: EditorView) {
   function line(name: string, pos: number) {
     out.push(Decoration.line({ class: 'ink-' + name }).range(pos))
   }
+  const equation = state.field(blocks).editing === null ? undefined : formulaAt(state, state.selection.main.head)
   for (const visible of view.visibleRanges) {
     const first = state.doc.lineAt(visible.from).number,
       last = state.doc.lineAt(visible.to).number
     for (let i = first; i <= last; i++) {
       const row = state.doc.line(i)
+      if (equation && row.to >= equation.from && row.from <= equation.to) {
+        line('formula-source', row.from)
+        continue
+      }
 
       if (row.text.includes('==') || row.text.includes('<u>')) {
         const tokens = []
@@ -779,11 +802,17 @@ const inline = ViewPlugin.define(
 )
 
 // Clicks on chrome and empty space may leave the editor selection unchanged.
-const diagramClicks = ViewPlugin.define(view => {
+const blockClicks = ViewPlugin.define(view => {
   const finish = (event: MouseEvent) => {
     const target = event.target
     if (!(target instanceof Element) || view.state.field(blocks).editing === null) return
     if (view.dom.contains(target) && target.closest('.ink-code-row, .ink-fence-start, .ink-fence-end, .code-language')) return
+    const equation = formulaAt(view.state, view.state.selection.main.head)
+    if (equation) {
+      if (view.dom.contains(target) && target.closest('.ink-formula-source')) return
+      view.dispatch({ selection: { anchor: equation.to } })
+      return
+    }
     const fence = fenceAt(view.state, view.state.selection.main.head)
     if (fence?.close) view.dispatch({ selection: { anchor: fence.end } })
   }
@@ -793,7 +822,7 @@ const diagramClicks = ViewPlugin.define(view => {
 
 // A native multiline insert can rewrite neighboring block widgets in the DOM.
 // Apply the supplied text directly to the Markdown selection instead.
-const diagramInput = EditorView.domEventHandlers({
+const blockInput = EditorView.domEventHandlers({
   beforeinput(event, view) {
     if (event.inputType !== 'insertText' || !event.data?.includes('\n') || !event.cancelable ||
         event.isComposing || view.state.readOnly || view.state.field(blocks).editing === null) return false
@@ -803,4 +832,4 @@ const diagramInput = EditorView.domEventHandlers({
   },
 })
 
-export const live = [previews, blocks, inline, diagramClicks, diagramInput]
+export const live = [previews, blocks, inline, blockClicks, blockInput]

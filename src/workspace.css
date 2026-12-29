@@ -389,6 +389,7 @@ body .notes-markdown code,
 
 .writer .ink-fence-start,
 .writer .ink-fence-end,
+.writer .ink-formula-source,
 .writer .ink-code-row {
   font: 13px/1.65 var(--mono);
   background: var(--paper);
