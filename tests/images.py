@@ -68,6 +68,29 @@ def exercise_svg_import(page):
     }''') == [True, 'image/svg+xml', svg]
 
 
+def exercise_wechat(page):
+    requests = []
+    page.route('**/*', respond)
+    page.route('**/api/v1/notes/2*', lambda route: route.fulfill(json={**NOTES[1], 'body': 'start'}))
+
+    def serve(route):
+        requests.append(route.request.headers.get('referer'))
+        route.fulfill(path=DIST / 'brand.svg')
+
+    page.route('https://mmecoa.qpic.cn/**', serve)
+    page.goto(ORIGIN + '/notes/2')
+    content = page.locator('.cm-content')
+    content.click()
+    page.keyboard.press('Control+a')
+    content.evaluate("""el => {
+        const data = new DataTransfer()
+        data.setData('text/html', '<p><img src="placeholder.gif" data-src="https://mmecoa.qpic.cn/a/640?wx_fmt=png&amp;from=appmsg#imgIndex=1"></p><p>end</p>')
+        el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}))
+    }""")
+    expect(content.locator('.typeset img')).to_be_visible()
+    assert requests and all(value is None for value in requests), requests
+
+
 if __name__ == '__main__':
     errors = []
     with sync_playwright() as pw:
@@ -77,6 +100,7 @@ if __name__ == '__main__':
         page.on('pageerror', lambda error: errors.append(str(error)))
         exercise(page)
         exercise_svg_import(page)
+        exercise_wechat(browser.new_page(service_workers='block'))
         browser.close()
     assert not errors, errors
     print('PASS: image selection, zoom, undo, syntax switching, removal and SVG ZIP import')

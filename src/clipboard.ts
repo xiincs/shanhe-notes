@@ -1,3 +1,4 @@
+import { isWechatImage } from './wechatImage'
 import { MathMLToLaTeX } from 'mathml-to-latex'
 import { preserveWordMath } from './wordMath'
 import Turndown from 'turndown'
@@ -160,6 +161,10 @@ export function clipboardMarkdown(data: DataTransfer) {
   const root = template.content
   if (root.querySelector('.cm-content,.cm-line')) return ''
   const hasMath = preserveFormulas(root)
+  for (const image of root.querySelectorAll('img[data-src]')) {
+    const source = image.getAttribute('data-src')!.trim()
+    if (isWechatImage(source)) image.setAttribute('src', source)
+  }
   root.querySelectorAll('script,style,button,[hidden]').forEach(node => node.remove())
   if (!root.querySelector('details,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre,code,table,strong,b,em,i,del,s,a[href],img,hr') && !hasMath) return ''
   return markdown.turndown(root)

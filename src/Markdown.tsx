@@ -1,3 +1,4 @@
+import { isWechatImage } from './wechatImage'
 import { device } from './mode'
 import { separateDetails } from './details'
 import { highlightMarker, inlinePairs } from './inlineFormat'
@@ -199,6 +200,7 @@ function Picture({ src, origin, alt, title, zoom }: {
   return (
     <img
       {...metadata}
+      referrerPolicy={isWechatImage(src) ? 'no-referrer' : undefined}
       src={(local ? resolved : pictureSource(src)) || undefined}
       alt={alt || ''}
       style={{ zoom: (zoom || 100) / 100 }}

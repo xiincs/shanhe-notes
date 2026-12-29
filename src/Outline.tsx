@@ -147,7 +147,6 @@ function Outline({
           {title || '未命名笔记'}
         </button>
         {renderBranch(0)}
-        {!items.length && <p className="quiet">用 # 和空格创建标题，章节会出现在这里。</p>}
       </div>
       {!!backlinks.length && (
         <div className="backlinks">

@@ -1954,9 +1954,9 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         linkRef.current(true)
         return
       }
-      if (e.ctrlKey && e.altKey && e.code === 'KeyN') {
+      if (e.ctrlKey && !e.shiftKey && !e.metaKey && e.code === 'KeyN') {
         e.preventDefault()
-        createRef.current()
+        if (!e.repeat) createRef.current()
       }
     }
     window.addEventListener('keydown', create)
