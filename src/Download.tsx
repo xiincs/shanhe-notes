@@ -21,6 +21,12 @@ const WINDOWS_SETUP = '/downloads/ShanheNotes-Setup-x64.exe'
 const WINDOWS_PORTABLE = '/downloads/ShanheNotes-Windows-x64.zip'
 const ANDROID_APK = '/downloads/ShanheNotes-Android.apk'
 
+// A stable filename can still point to the previous package in a CDN cache.
+function packageUrl(file: string, item?: DownloadItem) {
+  const url = item?.url || '/downloads/' + file
+  return item?.sha256 ? url + '?v=' + item.sha256 : url
+}
+
 function detectPlatform(): 'windows' | 'android' | 'other' {
   const agent = navigator.userAgent
   if (/Android/i.test(agent)) return 'android'
@@ -74,7 +80,7 @@ function DownloadRow({
 }) {
   const missing = item?.available === false
   const meta = item ? [formatSize(item.size), formatDay(item.builtAt)].filter(Boolean).join(' · ') : ''
-  const url = item?.url || '/downloads/' + file
+  const url = packageUrl(file, item)
   return (
     <div className="dl-row">
       <div className="dl-row-copy">
@@ -116,7 +122,7 @@ function HeroButton({
   item?: DownloadItem
 }) {
   const missing = item?.available === false
-  const url = item?.url || '/downloads/' + file
+  const url = packageUrl(file, item)
   const className = 'dl-btn dl-btn--large' + (primary ? '' : ' dl-btn--ghost')
   if (missing)
     return (

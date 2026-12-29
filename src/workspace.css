@@ -133,6 +133,13 @@
 .desk .edit-block textarea,
 body .notes-markdown pre,
 body .notes-markdown code,
+.manuscript :is([data-link^="#"], a[href^="#"]) {
+  cursor: text;
+}
+.manuscript.link-modifier :is([data-link], a[href^="#"]) {
+  cursor: pointer;
+}
+
 .desk .writer .ink-image-source {
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'calt' 0, 'clig' 0, 'dlig' 0;
@@ -485,9 +492,7 @@ body .notes-markdown code,
   padding: 0;
 }
 .writer .typeset[data-object="表格"] { overflow: visible; }
-.typeset .object-tools,
-.typeset .object-row,
-.typeset .object-column {
+.typeset .object-tools {
   position: absolute;
   z-index: 4;
   opacity: 0;
@@ -503,7 +508,7 @@ body .notes-markdown code,
   font: 13px/1.4 system-ui, sans-serif;
   user-select: none;
 }
-.typeset:is(:hover, :focus-within) :is(.object-tools, .object-row, .object-column) {
+.typeset:is(:hover, :focus-within) .object-tools {
   visibility: visible;
   opacity: 1;
 }
@@ -514,15 +519,11 @@ body .notes-markdown code,
   white-space: nowrap;
 }
 .typeset.inline .object-tools { right: auto; left: 0; }
-.writer .typeset[data-object="表格"]:not(:hover) > :is(.object-row, .object-column) { display: none; }
 .typeset .object-tools button { padding: 5px 9px; color: inherit; border-radius: 5px; }
-.typeset .object-row { top: 100%; left: 0; width: 100%; height: 22px; }
-.typeset .object-column { top: 0; left: 100%; width: 23px; height: 100%; }
-.typeset .object-tools button:hover,
-.typeset :is(.object-row, .object-column):hover { background: var(--accent); color: var(--paper); }
+.typeset .object-tools button:hover { background: var(--accent); color: var(--paper); }
 .typeset .object-tools .object-delete:hover { background: #b73535; color: white; }
 @media print {
-  .typeset :is(.object-tools, .object-row, .object-column) { display: none; }
+  .typeset .object-tools { display: none; }
 }
 
 .dialog:has(.table-picker) {

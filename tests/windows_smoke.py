@@ -9,6 +9,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     work=Path(folder)
     shutil.copytree(bundle,work,dirs_exist_ok=True)
     code = (root/'native/windows/Shanhe.cs').read_text('utf8')
+    code = code.replace('ShanheNotes.LibraryWindow.v1', 'ShanheNotes.Test.' + work.name)
     code = code.replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'AppDomain.CurrentDomain.BaseDirectory')
     # Keep the main window invisible while exercising the real WebView2 host.
     code = code.replace('Opacity = 1;', 'Opacity = 0; revealed = true;')
@@ -22,10 +23,29 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     code = code.replace('environment = CreateEnvironment();', 'webStart = elapsed.ElapsedMilliseconds; environment = CreateEnvironment();')
     code = code.replace('var view = browser.CoreWebView2;', 'webReady = elapsed.ElapsedMilliseconds; var view = browser.CoreWebView2;')
     code = code.replace('if (cmd == "painted") {', 'if (cmd == "painted") { painted = elapsed.ElapsedMilliseconds;')
-    navigation = 'view.Navigate(Origin + (localMode ? "/index.html#local-files" : "/index.html"));'
+    navigation = 'view.Navigate(Origin + "/index.html" + (localMode ? "#local-files" : libraryWindow ? "#library" : ""));'
     assert navigation in code, 'Update the smoke test navigation hook'
     code = code.replace(navigation, navigation + '''
+            if (libraryWindow) {
+                for (int i = 0; i < 50; i++) {
+                    await System.Threading.Tasks.Task.Delay(200);
+                    if (await view.ExecuteScriptAsync("!!document.querySelector('[aria-label=一次性授权码]')") == "true") {
+                        WindowState = FormWindowState.Minimized;
+                        File.WriteAllText("library.txt", "connected-panel");
+                        for (int j = 0; j < 50 && IsIconic(Handle); j++)
+                            await System.Threading.Tasks.Task.Delay(100);
+                        if (!IsIconic(Handle)) File.WriteAllText("restored-library.txt", "ok");
+                        break;
+                    }
+                }
+                Close();
+                return;
+            }
             await System.Threading.Tasks.Task.Delay(5700);
+            await view.ExecuteScriptAsync("document.querySelector('.pagebar [aria-label=打开知识库]').click()");
+            for (int i = 0; i < 65 && !File.Exists("library.txt"); i++)
+                await System.Threading.Tasks.Task.Delay(200);
+            await view.ExecuteScriptAsync("document.querySelector('.pagebar [aria-label=打开知识库]').click()");
             await view.ExecuteScriptAsync("indexedDB.open('shanhe-local-library').onsuccess=e=>{let st=e.target.result.transaction('media').objectStore('media');st.count().onsuccess=x=>window.count=x.target.result;};document.querySelectorAll('.typeset img').forEach(i=>{i.loading='eager';i.decode()})");
             await System.Threading.Tasks.Task.Delay(1000);
             File.WriteAllText("timing.json", new JavaScriptSerializer().Serialize(new long[]{ webStart, webReady, painted, revealed ? 1 : 0 }));
@@ -65,6 +85,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             shutil.copyfile(root/'public/brand.svg', work/'chart.svg')
             args = [doc]
         subprocess.run([work/'Smoke.exe',*args],cwd=work,timeout=30,check=True)
+        assert (work/'library.txt').exists(), 'Library window did not show connection panel'
+        assert (work/'restored-library.txt').exists(), 'Second click did not restore the original library'
         info = json.loads((work/'result.json').read_text('utf8'))
         timing = json.loads((work/'timing.json').read_text('utf8'))
         print('WebView start / WebView ready / workspace commit (ms), revealed:',timing)

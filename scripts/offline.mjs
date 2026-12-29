@@ -10,6 +10,7 @@ const resources = [
   '/notes-192.png',
   '/notes-512.png',
   '/network.svg',
+  '/workbench-loop.webp',
   ...readdirSync('dist/assets')
     .filter((x) => /\.(css|js|woff2)$/.test(x))
     .map((x) => '/assets/' + x),

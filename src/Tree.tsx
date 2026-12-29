@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { Ink, type Glyph } from './Ink'
-import { NoteFlags, NoteIcon, statusLabel } from './NoteStatus'
+import { NoteFlags, statusLabel } from './NoteStatus'
 import { device, storageKey } from './mode'
 import { inbox, parentOf, rebase, volume, within, type VolumeProps } from './Volumes'
 import { basename, buildTree, joinPath, moveError, type TreeChange, type TreeKey } from './treeModel'
@@ -15,6 +15,7 @@ export interface TreeHandle {
 }
 
 type Props = VolumeProps & {
+  unsaved: ReadonlySet<number>
   ref: Ref<TreeHandle>
   max: number
   busy: boolean
@@ -37,7 +38,7 @@ function readLayout(): Layout {
 }
 
 const rowButtons = '.branch-open,.leaf'
-export default function Tree({ ref, notes, paths, current, place, go, open, create, max, busy,
+export default function Tree({ ref, notes, paths, current, unsaved, place, go, open, create, max, busy,
   change, remove, fileAt, importFiles, notify, search, share }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<Layout>(() => create ? readLayout() : { closed: [], order: [] })
@@ -281,8 +282,8 @@ export default function Tree({ ref, notes, paths, current, place, go, open, crea
         return <div className="note-row" key={id} data-note-id={id} data-cut={cut === id || undefined} {...drag.row(id)}>
           <button className={'leaf' + (here ? ' here' : '')} aria-current={here ? 'page' : undefined}
             title={note.title} aria-description={statusLabel(note)} onClick={() => open(id)}>
-            <NoteIcon note={note} />
-            <span>{note.title}</span>
+            <Ink name="md" size={15} />
+            <span>{unsaved.has(id) && '*'}{note.title}</span>
             <NoteFlags note={note} />
           </button>
           {more(note.title)}

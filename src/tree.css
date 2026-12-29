@@ -1,3 +1,15 @@
+.rail-panel .volumes :is(.branch-open, .leaf) {
+  font-size: calc(var(--directory-size, 12px) - 1px);
+}
+@media (pointer: fine) {
+  .volumes :is(.branch-label, .leaf) {
+    height: calc(var(--row) - 2px);
+  }
+}
+.rail .volumes :is(.leaf:active, .branch-label:has(> button:active)) {
+  outline: 1px dashed currentColor;
+  outline-offset: -1px;
+}
 .files-panel .rail-scroll {
   display: flex;
   flex-direction: column;

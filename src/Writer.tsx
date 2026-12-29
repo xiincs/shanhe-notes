@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { EditorView, drawSelection, keymap, lineNumbers, placeholder } from '@codemirror/view'
-import { EditorState, Compartment } from '@codemirror/state'
+import { EditorState, Compartment, Transaction } from '@codemirror/state'
 import { markdownLanguage, markdown, markdownKeymap } from '@codemirror/lang-markdown'
 import { live, sectionAnchor, skipParagraphGaps } from './Live'
 import { codeEditing, fenceAt } from './codeEditing'
 import { clipboardMarkdown } from './clipboard'
-import { isImage, isSvg } from './image'
+import { isImage } from './image'
 import { undo, redo, history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands'
 import { noteSearch } from './noteSearch'
 import { openSearchPanel, closeSearchPanel, searchKeymap } from '@codemirror/search'
@@ -13,6 +13,7 @@ import { openSearchPanel, closeSearchPanel, searchKeymap } from '@codemirror/sea
 export type SelectionMenu = { x: number; y: number; multiline: boolean }
 
 export interface WriterHandle {
+  applySyncedBody: (body: string) => void
   selectWordAt: (x: number, y: number, caretOnly?: boolean) => void
   selectedText: string
   selectAll: () => void
@@ -44,7 +45,7 @@ export default function Writer({
   value: string
   onChange: (text: string) => void
   format: (key: string) => void
-  onImage: (file: File) => void
+  onImage: (file: File, pasted?: boolean) => void
 }) {
   const root = useRef<HTMLDivElement>(null)
   const switchMode = useRef<((source: boolean) => void) | null>(null)
@@ -121,8 +122,8 @@ export default function Writer({
               const data = event.clipboardData
               const { state } = editor
               const file = data?.files[0]
-              if (file && isSvg(file) && !state.readOnly) {
-                callbacks.current.onImage(file)
+              if (file && isImage(file) && !state.readOnly) {
+                callbacks.current.onImage(file, true)
                 return true
               }
               if (data && !state.readOnly && !state.selection.ranges.some(range => fenceAt(state, range.from))) {
@@ -135,10 +136,6 @@ export default function Writer({
                   })
                   return true
                 }
-              }
-              if (file && isImage(file) && !state.readOnly) {
-                callbacks.current.onImage(file)
-                return true
               }
               return false
             },
@@ -158,7 +155,9 @@ export default function Writer({
                 } : null)
               })
             }
-            if (update.docChanged) callbacks.current.onChange(update.state.doc.toString())
+            if (update.docChanged && !update.transactions.some(tr => tr.annotation(Transaction.remote))) {
+              callbacks.current.onChange(update.state.doc.toString())
+            }
           }),
         ],
       }),
@@ -184,6 +183,25 @@ export default function Writer({
       if (!matchMedia('(pointer:coarse)').matches) view.focus()
     }
     handle.current = {
+      applySyncedBody(body) {
+        // Upload can replace local image URLs or normalize trailing whitespace.
+        // Keep the unchanged text and viewport in the live editor.
+        const before = view.state.doc.toString()
+        const after = body.replace(/\r\n?/g, '\n')
+        if (before === after) return
+        let from = 0
+        const limit = Math.min(before.length, after.length)
+        while (from < limit && before[from] === after[from]) from++
+        let suffix = 0
+        while (suffix < limit - from && before[before.length - suffix - 1] === after[after.length - suffix - 1]) {
+          suffix++
+        }
+        view.dispatch({
+          changes: { from, to: before.length - suffix, insert: after.slice(from, after.length - suffix) },
+          effects: view.scrollSnapshot(),
+          annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+        })
+      },
       selectWordAt(x, y, caretOnly) {
         const pos = view.posAtCoords({ x, y })
         if (pos == null) return

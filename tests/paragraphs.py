@@ -88,6 +88,46 @@ def exercise(page):
     expect(gaps).to_have_count(6)
 
 
+def quoted_paragraphs(page):
+    body = '> **★★★ 核心**　**复习重点**　同名对象、空值。\n>\n> **掌握要求**　先口答再展开答案。'
+    page.route('**/*', respond)
+    page.route('**/api/v1/notes/2*', lambda route: route.fulfill(json={**NOTES[1], 'body': body}))
+    page.goto(ORIGIN + '/notes/2')
+    rows = page.locator('.cm-content .ink-quote:visible')
+    expect(rows).to_have_count(2)
+    assert abs(rows.evaluate_all('els => els[1].getBoundingClientRect().top - els[0].getBoundingClientRect().bottom')) < 1
+    rows.first.click()
+    page.keyboard.press('End')
+    page.keyboard.press('ArrowRight')
+    expect(page.locator('.caret-position')).to_have_text('行 3，列 3')
+    page.get_by_label('切换源码模式', exact=True).click()
+    expect(page.locator('.cm-content .cm-line').nth(1)).to_have_text('>')
+
+
+def pasted_image(page):
+    page.set_default_timeout(5000)
+    page.route('**/*', respond)
+    page.route('**/api/v1/notes/2*', lambda route: route.fulfill(json={**NOTES[1], 'body': '正文'}))
+    page.route('**/api/v1/admin/media', lambda route: route.fulfill(json={'url': '/test.png'}))
+    page.goto(ORIGIN + '/notes/2')
+    content = page.locator('.cm-content')
+    content.click()
+    page.keyboard.press('Control+Home')
+    content.evaluate("""async el => {
+        const data = new DataTransfer()
+        const blob = await new Promise(resolve => document.createElement('canvas').toBlob(resolve))
+        data.items.add(new File([blob], 'paste.png', {type: blob.type}))
+        el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}))
+    }""")
+    source = '![](/test.png)'
+    expect(content.locator('.ink-image-source')).to_have_text(source)
+    expect(page.locator('.caret-position')).to_have_text(f'行 1，列 {len(source) + 1}')
+    page.keyboard.type('x')
+    page.get_by_label('切换源码模式', exact=True).click()
+    expect(content.locator('.cm-line').first).to_have_text(source + 'x')
+    expect(content.locator('.cm-line').nth(1)).to_have_text('正文')
+
+
 if __name__ == '__main__':
     errors = []
     with sync_playwright() as pw:
@@ -95,6 +135,8 @@ if __name__ == '__main__':
         page = browser.new_page(has_touch=True, service_workers='block')
         page.on('pageerror', lambda error: errors.append(str(error)))
         exercise(page)
+        quoted_paragraphs(browser.new_page(service_workers='block'))
+        pasted_image(browser.new_page(service_workers='block'))
         browser.close()
     assert not errors, errors
     print('PASS: paragraph gaps, caret navigation, editable blanks, code, source roundtrip, undo')

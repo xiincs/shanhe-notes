@@ -73,15 +73,43 @@ type Info = Omit<DocumentFile, 'body'> & { file: string }
 // Explicit one-way copy only. Local editor saves still use the device/file API.
 export async function uploadPrivateCopy(source: Pick<NoteInput, 'title' | 'body' | 'tags'>) {
   if (!device || cloud || !source.title.trim()) throw new Error('请先填写文件名')
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('上传超时，请先检查知识库收件箱再重试'))
+    }, 45000)
+  })
+  try {
+    return await Promise.race([copyToLibrary(source, controller.signal), timeout])
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
+async function copyToLibrary(source: Pick<NoteInput, 'title' | 'body' | 'tags'>, signal: AbortSignal) {
   const { remote } = await import('./sync')
   const send = <T,>(path: string, body: FormData | string) => {
-    const init = { method: 'POST', body }
+    signal.throwIfAborted()
+    const init = { method: 'POST', body, signal }
     return packaged ? remote<T>(path, init) : webApi<T>('/api/v1/' + path, init)
   }
   const assets = new Map<string, string>()
-  const body = await images(source.body, async url => {
-    if (assets.has(url)) return assets.get(url)!
-    if (/^(?:https?:|data:|#|\/\/)/i.test(url) || url === '/network.svg') return url
+  const pending = new Set<string>()
+  await images(source.body, async url => {
+    if (!/^(?:https?:|data:|#|\/\/)/i.test(url) && url !== '/network.svg') pending.add(url)
+    return url
+  })
+  const urls = pending.values()
+  async function uploadImages() {
+    for (const url of urls) {
+      signal.throwIfAborted()
+      await uploadImage(url)
+    }
+  }
+  async function uploadImage(url: string) {
     const blob = localFiles ? await (await import('./localFolder')).readAsset(url)
       : await (await import('./device')).readMedia(url)
     if (!blob) throw new Error('找不到图片 ' + url)
@@ -90,8 +118,10 @@ export async function uploadPrivateCopy(source: Pick<NoteInput, 'title' | 'body'
     form.append('file', await prepareImage(file))
     const saved = await send<{ url: string }>('admin/media', form)
     assets.set(url, saved.url)
-    return saved.url
-  })
+  }
+  // Bound simultaneous bitmap decodes and overlap media requests.
+  await Promise.all([uploadImages(), uploadImages()])
+  const body = pending.size ? await images(source.body, async url => assets.get(url) ?? url) : source.body
   if (new Blob([body]).size > 400000) throw new Error('站长库每篇正文最多 400,000 字节，请分篇保存')
   const stem = [...source.title.trim()].slice(0, 120).join('')
   for (let number = 1; number <= 20; number++) {
@@ -125,8 +155,10 @@ export async function images(body: string, replace: (url: string) => Promise<str
     for (const m of [...line.matchAll(image)].reverse()) {
       const url = m[2] || m[3] || m[4]
       if (!url) continue
+      const replacement = await replace(url)
+      if (replacement === url) continue
       const from = m.index! + m[0].lastIndexOf(url)
-      lines[i] = lines[i].slice(0, from) + (await replace(url)) + lines[i].slice(from + url.length)
+      lines[i] = lines[i].slice(0, from) + replacement + lines[i].slice(from + url.length)
     }
   }
   return lines.join('\n')

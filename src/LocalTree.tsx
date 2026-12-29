@@ -8,6 +8,7 @@ import { rowKey } from './useTreeDrag'
 import './tree.css'
 
 type Props = {
+  unsaved: ReadonlySet<number>
   notes: Note[]
   paths: string[]
   current?: number | null
@@ -34,7 +35,7 @@ function folderName(path: string) {
 }
 
 // Read-only file tree for the local Markdown reader, styled after the library Tree.
-export default function LocalTree({ notes, paths, current, folder, hasParent, busy, open, parent, refresh }: Props) {
+export default function LocalTree({ notes, paths, current, unsaved, folder, hasParent, busy, open, parent, refresh }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<Layout>(() => readLayout(folder))
   const { branches, byId } = useMemo(() => buildTree(paths, notes, []), [paths, notes])
@@ -118,7 +119,7 @@ export default function LocalTree({ notes, paths, current, folder, hasParent, bu
           <button className={'leaf' + (here ? ' here' : '')} aria-current={here ? 'page' : undefined}
             title={note.title} onClick={() => open(id)}>
             <Ink name="md" size={15} />
-            <span>{note.title}</span>
+            <span>{unsaved.has(id) && '*'}{note.title}</span>
           </button>
         </div>
       })}

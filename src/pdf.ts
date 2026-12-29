@@ -8,11 +8,11 @@ function pageStarts(copy: HTMLElement, origin: number, height: number) {
   const text = document.createRange()
   text.selectNodeContents(copy)
   const keep = [...text.getClientRects()].filter(r => r.height < 80)
-  for (const el of copy.querySelectorAll('figure, img, tr, .md-code, .katex-display, .md-diagram, .pdf-toc a')) {
+  for (const el of copy.querySelectorAll('figure, img, tr, .md-code, .katex-display, .md-diagram')) {
     const box = el.getBoundingClientRect()
     if (box.height < height) keep.push(box)
   }
-  for (const h of copy.querySelectorAll('h1,h2,h3,h4,h5,h6,.pdf-toc > div')) {
+  for (const h of copy.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
     const r = h.getBoundingClientRect()
     keep.push(new DOMRect(r.x, r.y, r.width, r.height + 34))
   }
@@ -47,12 +47,23 @@ export async function makePdf(copy: HTMLElement, title: string) {
     targets.set(el.id, { pageNumber: index + 1, top: Math.max(0, pad + (y - starts[index]) * mm - 3) })
   }
   const parents: { depth: number; item: unknown }[] = []
-  for (const a of copy.querySelectorAll<HTMLAnchorElement>('.pdf-toc a')) {
-    const dest = targets.get(a.hash.slice(1))
+  // Encode bookmarks as PDF UTF-16BE hex strings. Raw Unicode in a
+  // literal string can produce unmatched delimiters in the binary PDF.
+  Object.assign(pdf.outline, {
+    makeString(value: string) {
+      let hex = 'FEFF'
+      for (let i = 0; i < value.length; i++) hex += value.charCodeAt(i).toString(16).padStart(4, '0')
+      return '<' + hex + '>'
+    },
+  })
+  for (const h of copy.querySelectorAll<HTMLElement>('.notes-markdown :is(h1,h2,h3,h4,h5,h6)[id]')) {
+    const dest = targets.get(h.id)
     if (!dest) continue
-    const depth = Number(a.dataset.level)
+    const depth = Number(h.tagName[1])
+    const label = h.cloneNode(true) as HTMLElement
+    label.querySelectorAll('.katex-mathml').forEach(el => el.remove())
     while (parents.length && parents.at(-1)!.depth >= depth) parents.pop()
-    const item = pdf.outline.add(parents.at(-1)?.item ?? null, a.textContent || '', { pageNumber: dest.pageNumber })
+    const item = pdf.outline.add(parents.at(-1)?.item ?? null, label.textContent?.trim() || '未命名章节', { pageNumber: dest.pageNumber })
     parents.push({ depth, item })
   }
   const links = [...copy.querySelectorAll<HTMLAnchorElement>('a[href]')].flatMap(a => {
@@ -60,12 +71,29 @@ export async function makePdf(copy: HTMLElement, title: string) {
       /^(https?:|mailto:)/.test(a.protocol) ? { url: a.href } : undefined
     return target ? [...a.getClientRects()].map(rect => ({ rect, target })) : []
   })
+  // html2canvas otherwise lays out the entire book again for every page.
+  // Keep a neighboring block on each side for margins and first/last-child rules.
+  const blocks = [...copy.querySelectorAll(':scope > .notes-markdown > *')].map(el => {
+    const rect = el.getBoundingClientRect()
+    return { el, top: rect.top - origin.top, bottom: rect.bottom - origin.top }
+  })
   for (let i = 0; i < starts.length; i++) {
     const top = starts[i]
     const end = starts[i + 1] ?? Math.max(1, copy.scrollHeight)
+    const first = Math.max(0, blocks.findIndex(b => b.bottom >= top) - 1)
+    let last = blocks.length - 1
+    while (last > first && blocks[last - 1].top >= end) last--
+    const skip = new Set(blocks.filter((_, j) => j < first || j > last).map(b => b.el))
     const canvas = await html2canvas(copy, {
       y: top, height: end - top, scale: 2, backgroundColor: '#fff', logging: false, useCORS: true,
-      ignoreElements: element => element.parentElement === copy.parentElement && element !== copy,
+      ignoreElements: el => skip.has(el) || (el.parentElement === copy.parentElement && el !== copy),
+      onclone: (_, root) => {
+        const body = root.querySelector<HTMLElement>(':scope > .notes-markdown')
+        if (!first || !body?.firstElementChild) return
+        const offset = body.firstElementChild.getBoundingClientRect().top - root.getBoundingClientRect().top
+        body.style.position = 'relative'
+        body.style.top = (blocks[first].top - offset) + 'px'
+      },
     })
     if (i) pdf.addPage()
     pdf.addImage(canvas, 'PNG', pad, pad, width, width * canvas.height / canvas.width)

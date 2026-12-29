@@ -17,28 +17,7 @@
   print-color-adjust: exact;
   -webkit-print-color-adjust: exact;
 }
-.print-copy .pdf-toc { margin-bottom: 28px; border-bottom: 1px solid var(--line); padding-bottom: 16px }
 .print-copy .notes-markdown details > summary { display: block }
-.pdf-toc strong { display: block; font-size: 18pt; overflow-wrap: anywhere; line-height: 1.35; margin-bottom: 18px }
-.pdf-toc > div { color: var(--muted); font-weight: bold; margin-bottom: 6px; break-after: avoid }
-.pdf-toc a {
-  display: block;
-  color: var(--accent);
-  font-size: 10.5pt;
-  line-height: 1.5;
-  padding-block: 3px;
-  break-inside: avoid;
-  overflow-wrap: anywhere;
-}
-.pdf-toc a[data-level="1"] { font-weight: 650 }
-.print-copy .notes-markdown .pdf-back {
-  color: var(--muted);
-  white-space: nowrap;
-  font: 9pt var(--sans);
-  margin-left: 12px;
-  text-decoration: none;
-  letter-spacing: 0;
-}
 .print-copy .md-code, .print-copy .md-code-bar {
   color: var(--ink);
   background: var(--paper);
@@ -51,10 +30,14 @@
 .print-copy code :is(.hljs-string, .hljs-number) { color: #12634c }
 .print-copy code .hljs-comment { color: #536274 }
 .print-copy .notes-markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible }
-.print-copy .md-table :is(th, td) { min-width: 0; padding: 4px 7px }
+.print-copy .md-table :is(th, td) { min-width: 0; padding: 5px 7px; line-height: 1.48 }
 .print-copy .notes-markdown :is(img, .md-diagram svg) { max-height: 226mm; max-width: 100%; object-fit: contain }
 .print-copy .notes-markdown :is(.md-table, .md-diagram, .katex-display) { overflow: visible }
 .print-copy :is(figure, .md-diagram, .katex-display, tr) { break-inside: avoid }
+.print-copy .md-table th { min-width: 3.2em }
+.print-copy .notes-markdown .md-code { break-inside: auto; overflow: visible }
+.print-copy .notes-markdown .md-code-bar { break-after: avoid }
+.print-copy .notes-markdown pre { orphans: 3; widows: 3 }
 @page {
   size: A4;
   margin: 16mm 15mm 18mm;

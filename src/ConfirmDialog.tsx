@@ -80,10 +80,10 @@ export async function askDelete(name: string, dirty: boolean) {
   })) === 'confirm'
 }
 
-export function askUnsaved() {
+export function askUnsaved(count = 1) {
   return choose({
     title: '保存',
-    message: <>是否保存对此文档所做的修改？<br />如果不保存，本次修改将丢失。</>,
+    message: count > 1 ? <>是否保存全部 {count} 个文档的修改？<br />放弃将丢失所有未保存的修改。</> : <>是否保存对此文档所做的修改？<br />如果不保存，本次修改将丢失。</>,
     action: '保存',
     discard: '放弃修改',
   })

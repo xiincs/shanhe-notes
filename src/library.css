@@ -137,7 +137,6 @@
 .rail .here {
   background: var(--wash);
   color: var(--ink);
-  font-weight: 600;
 }
 .tree-heading {
   height: 42px;

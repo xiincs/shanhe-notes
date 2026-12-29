@@ -24,10 +24,48 @@ internal sealed class Shanhe : Form
     static void Main(string[] args) {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new Shanhe(args.Length == 1 ? args[0] : null));
+        bool library = args.Length == 1 && args[0] == "--library";
+        if (!library) {
+            Application.Run(new Shanhe(args.Length == 1 ? args[0] : null, false));
+            return;
+        }
+        // Serialize discovery and registration when several editors launch at once.
+        Shanhe window;
+        using (var gate = new System.Threading.Mutex(false, LibraryKey)) {
+            try { gate.WaitOne(); } catch (System.Threading.AbandonedMutexException) {}
+            try {
+                if (ActivateLibrary()) return;
+                window = new Shanhe(null, true);
+                SetProp(window.Handle, LibraryKey, new IntPtr(1));
+            } finally { gate.ReleaseMutex(); }
+        }
+        Application.Run(window);
     }
 
-    Shanhe(string file) {
+    const string LibraryKey = "ShanheNotes.LibraryWindow.v1";
+    delegate bool EnumCallback(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumCallback callback, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetProp(IntPtr hwnd, string key, IntPtr value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr hwnd, string key);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr hwnd, string key);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    static bool ActivateLibrary() {
+        IntPtr target = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
+            if (GetProp(hwnd, LibraryKey) == IntPtr.Zero) return true;
+            target = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        if (target == IntPtr.Zero) return false;
+        if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+        SetForegroundWindow(target);
+        return true;
+    }
+
+    readonly bool libraryWindow;
+    Shanhe(string file, bool library) {
+        libraryWindow = library;
         // Start the runtime while WinForms builds the window and browser control.
         environment = CreateEnvironment();
         browser = new WebView2 { Dock = DockStyle.Fill };
@@ -53,7 +91,7 @@ internal sealed class Shanhe : Form
             Reveal();
             MessageBox.Show(this, "启动超时，请检查 WebView2 和程序文件。", "山河笔记");
         };
-        FormClosed += delegate { watchdog.Dispose(); };
+        FormClosed += delegate { RemoveProp(Handle, LibraryKey); watchdog.Dispose(); };
         Text = "山河笔记";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         // Use the launch monitor's work area, including its taskbar offset.
@@ -87,8 +125,8 @@ internal sealed class Shanhe : Form
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+    const int SW_MAXIMIZE = 3, SW_RESTORE = 9;
     void ToggleMaximize() {
-        const int SW_MAXIMIZE = 3, SW_RESTORE = 9;
         SuspendLayout();
         try {
             ShowWindow(Handle, IsZoomed(Handle) ? SW_RESTORE : SW_MAXIMIZE);
@@ -264,16 +302,24 @@ internal sealed class Shanhe : Form
                     return;
                 }
                 if (localMode && cmd == "ready") return;
-                if (localMode && cmd == "library") {
-                    Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = false });
+                if (cmd == "library-active" || cmd == "library-inactive") {
+                    if (cmd == "library-active") SetProp(Handle, LibraryKey, new IntPtr(1));
+                    else RemoveProp(Handle, LibraryKey);
+                    return;
+                }
+                if (cmd == "library") {
+                    if (ActivateLibrary()) return;
+                    try {
+                        Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--library") { UseShellExecute = false });
+                    } catch (Exception ex) { MessageBox.Show(this, "无法打开知识库：" + ex.Message); }
                     return;
                 }
                 if (cmd.StartsWith("pdf:")) {
                     BeginInvoke(new Action(async () => {
                         try {
                             using (var dialog = new SaveFileDialog { Filter = "PDF (*.pdf)|*.pdf", FileName = Path.GetFileName(cmd.Substring(4)), DefaultExt = "pdf" }) {
-                                if (dialog.ShowDialog(this) == DialogResult.OK && !await view.PrintToPdfAsync(dialog.FileName))
-                                    MessageBox.Show(this, "PDF 保存失败");
+                                if (dialog.ShowDialog(this) == DialogResult.OK)
+                                    await ExportPdf(view, dialog.FileName);
                             }
                         } catch (Exception ex) { MessageBox.Show(this, ex.Message); }
                         if (!IsDisposed) await view.ExecuteScriptAsync("window.dispatchEvent(new Event('afterprint'))");
@@ -301,7 +347,7 @@ internal sealed class Shanhe : Form
                     MessageBox.Show(this, "无法打开笔记界面：" + e.WebErrorStatus);
                 }
             };
-            view.Navigate(Origin + (localMode ? "/index.html#local-files" : "/index.html"));
+            view.Navigate(Origin + "/index.html" + (localMode ? "#local-files" : libraryWindow ? "#library" : ""));
         } catch(Exception ex) {
             if (IsDisposed) return;
             Reveal();
@@ -316,7 +362,48 @@ internal sealed class Shanhe : Form
     string currentFolder, currentFile, newline;
     List<string> directories = new List<string>();
     byte[] original;
+    readonly Dictionary<string,byte[]> pendingOriginals = new Dictionary<string,byte[]>();
     readonly List<string> siblings = new List<string>();
+    // Chromium builds the outline from accessible headings. Stream to a sibling
+    // file so an interrupted export cannot truncate an existing document.
+    async System.Threading.Tasks.Task ExportPdf(CoreWebView2 view, string path) {
+        var options = localJson.Serialize(new {
+            printBackground = true, preferCSSPageSize = true, generateTaggedPDF = true,
+            generateDocumentOutline = true, transferMode = "ReturnAsStream"
+        });
+        var result = await view.CallDevToolsProtocolMethodAsync("Page.printToPDF", options);
+        var handle = localJson.Deserialize<Dictionary<string,string>>(result)["stream"];
+        var temp = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
+        try {
+            var read = localJson.Serialize(new { handle, size = 524288 });
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write)) {
+                while (true) {
+                    var response = await view.CallDevToolsProtocolMethodAsync("IO.read", read);
+                    var chunk = localJson.Deserialize<Dictionary<string,object>>(response);
+                    var data = (string)chunk["data"];
+                    var bytes = chunk.ContainsKey("base64Encoded") && (bool)chunk["base64Encoded"]
+                        ? Convert.FromBase64String(data) : Encoding.UTF8.GetBytes(data);
+                    file.Write(bytes, 0, bytes.Length);
+                    if ((bool)chunk["eof"]) break;
+                }
+                if (file.Length == 0) throw new IOException("PDF 导出失败，文件为空");
+            }
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        } finally {
+            File.Delete(temp);
+            ClosePdfStream(view, handle);
+        }
+    }
+
+    async void ClosePdfStream(CoreWebView2 view, string handle) {
+        try {
+            await view.CallDevToolsProtocolMethodAsync("IO.close", localJson.Serialize(new { handle }));
+        } catch (Exception ex) {
+            Debug.WriteLine(ex);
+        }
+    }
+
     readonly JavaScriptSerializer localJson = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
 
     static bool IsMarkdown(string file) {
@@ -406,6 +493,7 @@ internal sealed class Shanhe : Form
         currentFolder = folder;
         directories = children;
         currentFile = null;
+        pendingOriginals.Clear();
         original = null;
         imageToken = null;
         siblings.Clear();
@@ -476,8 +564,16 @@ internal sealed class Shanhe : Form
                 }
                 return;
             }
-            if (cmd == "clean") { localDirty = false; return; }
-            if (cmd == "dirty") { localDirty = true; return; }
+            if (cmd == "clean") {
+                if (currentFile != null) pendingOriginals.Remove(currentFile);
+                localDirty = pendingOriginals.Count > 0;
+                return;
+            }
+            if (cmd == "dirty") {
+                if (currentFile != null) pendingOriginals[currentFile] = original;
+                localDirty = true;
+                return;
+            }
             if (cmd == "start") {
                 var file = currentFile;
                 var folder = currentFolder;
@@ -525,7 +621,8 @@ internal sealed class Shanhe : Form
                     File.Replace(temp, currentFile, null);
                 } finally { if (File.Exists(temp)) File.Delete(temp); }
                 original = bytes;
-                localDirty = false;
+                pendingOriginals.Remove(currentFile);
+                localDirty = pendingOriginals.Count > 0;
                 Reply(new { saved = true });
                 return;
             }
@@ -538,13 +635,10 @@ internal sealed class Shanhe : Form
             if (cmd.StartsWith("select:")) {
                 int index = int.Parse(cmd.Substring(7));
                 path = siblings[index];
-                // The editor saves before switching. Never silently replace a dirty file.
-                if (localDirty) {
-                    Reply(new { cancelled = true });
-                    return;
-                }
             } else return;
-            var data = ReadMarkdown(path);
+            // Keep the conflict check, encoding and line endings from before editing.
+            byte[] data;
+            if (!pendingOriginals.TryGetValue(path, out data)) data = ReadMarkdown(path);
             int offset = data.Length >= 3 && data[0] == 239 && data[1] == 187 && data[2] == 191 ? 3 : 0;
             var content = new UTF8Encoding(false, true).GetString(data, offset, data.Length-offset);
             if (content.IndexOf('\0') >= 0) throw new IOException("请使用 UTF-8 Markdown 文件。");
@@ -552,7 +646,7 @@ internal sealed class Shanhe : Form
             content = content.Replace("\r\n", "\n").Replace("\r", "\n");
             currentFile = path;
             original = data;
-            localDirty = false;
+            localDirty = pendingOriginals.Count > 0;
             imageToken = Guid.NewGuid().ToString("N");
             Reply(new { name = Path.GetFileName(path), content, imageToken });
 

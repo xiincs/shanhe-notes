@@ -58,6 +58,31 @@ function editTable(host: HTMLElement, view: EditorView, source: string) {
         e.preventDefault()
         const next = index + (e.shiftKey ? -1 : 1)
         const origin = view.posAtDOM(host)
+        if (e.key === 'Enter' && next === cells.length) {
+          const selection = window.getSelection()
+          if (selection?.isCollapsed && selection.anchorNode && cell.contains(selection.anchorNode)) {
+            const tail = document.createRange()
+            tail.selectNodeContents(cell)
+            tail.setStart(selection.anchorNode, selection.anchorOffset)
+            if (!tail.toString().trim()) {
+              // Blur commits the cell and can change the table's length.
+              const lastLine = view.state.doc.lineAt(origin).number + lines.length - 1
+              cell.blur()
+              const doc = view.state.doc
+              const end = doc.line(lastLine).to
+              let blanks = 0
+              while (blanks < 2 && lastLine + blanks < doc.lines &&
+                !doc.line(lastLine + blanks + 1).text.trim()) blanks++
+              view.dispatch({
+                changes: { from: end, insert: '\n'.repeat(2 - blanks) },
+                selection: { anchor: blanks === 2 ? doc.line(lastLine + 2).from : end + 2 },
+                scrollIntoView: true,
+              })
+              view.focus()
+              return
+            }
+          }
+        }
         cell.blur()
         requestAnimationFrame(() => {
           const current = Array.from(view.dom.querySelectorAll<HTMLElement>('.typeset')).find(
@@ -91,10 +116,10 @@ function editTable(host: HTMLElement, view: EditorView, source: string) {
 }
 const imageStart = /^(?:!\[|<img\s)/i
 
-function insideImage(state: EditorState, from: number, to: number) {
+function insideImage(state: EditorState, from: number, to: number, exposed = false) {
   const selection = state.selection.main
   return !state.readOnly && selection.from >= from && selection.to <= to &&
-    (!selection.empty || (selection.head > from && selection.head < to))
+    (exposed || !selection.empty || (selection.head > from && selection.head < to))
 }
 
 // CodeMirror drops widgets outside the viewport and can transfer a DOM node
@@ -145,7 +170,7 @@ class Typeset extends WidgetType {
     const table = kind === '表格'
     const run = (action: string, row = 0, column = 0, replacement?: string) => {
       if (!node.isConnected || view.state.readOnly) return
-      const from = view.posAtDOM(node) - (this.exposed ? this.text.length : 0)
+      const from = view.posAtDOM(node)
       const value = this.text
       const to = from + value.length
       if (view.state.sliceDoc(from, to) !== value) return
@@ -248,7 +273,6 @@ class Typeset extends WidgetType {
     root.render(<>
       {kind === '公式' ? formula(this.text, this.inline) : <Markdown body={this.text} preview />}
       {kind && !view.state.readOnly && <>
-        {table && <>{control('row', '在底部加一行', '＋')}{control('column', '在右侧加一列', '＋')}</>}
         <span className="object-tools">
           {table && control('select', '选中表格', '选中')}
           {control('edit', (table ? '调整' : '编辑') + kind, table ? '调整' : '编辑')}
@@ -299,9 +323,11 @@ class Task extends WidgetType {
 }
 
 class ParagraphGap extends WidgetType {
+  constructor(readonly quoted = false) { super() }
   toDOM() {
     const node = document.createElement('div')
-    node.className = 'ink-space'
+    if (this.quoted) node.hidden = true
+    else node.className = 'ink-space'
     node.setAttribute('aria-hidden', 'true')
     return node
   }
@@ -310,25 +336,26 @@ class ParagraphGap extends WidgetType {
   }
 }
 const paragraphGap = Decoration.replace({ widget: new ParagraphGap(), block: true })
+const quoteGap = Decoration.replace({ widget: new ParagraphGap(true), block: true })
 // Non-inclusive boundaries keep text typed next to a gap editable after map().
 const atomicGap = Decoration.mark({})
 
 const diagramHeader = /^ {0,3}(?:`{3,}|~{3,})[ \t]*mermaid[ \t]*$/i
 
-function blockSet(state: EditorState, editing: number | null = null) {
+function blockSet(state: EditorState, editing: number | null = null, exposedAt?: number) {
   const { doc } = state
   const ranges: Range<Decoration>[] = []
   const exposed: Range<Decoration>[] = []
   let activeImage: { from: number; to: number } | undefined
   const block = (from: number, to: number) => {
     const text = state.sliceDoc(from, to)
-    if (imageStart.test(text) && insideImage(state, from, to)) {
+    if (imageStart.test(text) && insideImage(state, from, to, exposedAt === from)) {
       activeImage = { from, to }
-      // Leave the actual document text editable and keep a preview just below it.
+      // Keep the preview away from the editable line ending.
       exposed.push(Decoration.mark({ class: 'ink-image-source' }).range(from, to))
       exposed.push(Decoration.widget({
-        widget: new Typeset(text, false, true), block: true, side: 1,
-      }).range(to))
+        widget: new Typeset(text, false, true), block: true, side: -1,
+      }).range(from))
       return
     }
     ranges.push(
@@ -357,6 +384,12 @@ function blockSet(state: EditorState, editing: number | null = null) {
           const next = doc.lineAt(end + 1)
           if (next.to < doc.length && /^[ \t]*$/.test(next.text))
             ranges.push(paragraphGap.range(next.from, next.to))
+          // A marker-only line separates quoted paragraphs in the source.
+          // The two visible quote rows already provide the paragraph spacing.
+          else if (n.name === 'Paragraph' && n.node.parent?.name === 'Blockquote' &&
+            next.to < doc.length && /^ {0,3}>[ \t]*$/.test(next.text) &&
+            /^ {0,3}>[ \t]*[^>\s]/.test(doc.line(next.number + 1).text))
+            ranges.push(quoteGap.range(next.from, next.to))
         }
       }
       if (inside) return false
@@ -389,7 +422,7 @@ function blockSet(state: EditorState, editing: number | null = null) {
   })
   // A paragraph break deletes as one unit. Before an extra empty line, delete only one newline.
   const atomic = ranges.map(r => {
-    if (r.value !== paragraphGap) return r
+    if (r.value !== paragraphGap && r.value !== quoteGap) return r
     const extra = doc.sliceString(r.to + 1, r.to + 2) === '\n'
     return atomicGap.range(r.from - 1, extra ? r.to : r.to + 1)
   })
@@ -438,14 +471,14 @@ const blocks = StateField.define<ReturnType<typeof blockSet>>({
     if (tr.selection || tr.docChanged) {
       const { head } = b.selection.main
       const fence = fenceAt(b, head)
-      // A caret on the outside edge (including after a paste) leaves the preview intact.
+      // Keep diagram previews intact when the caret is on the outside edge.
       editing = fence && head > fence.first.from && head < fence.end && diagramHeader.test(fence.first.text)
         ? fence.first.from : null
     }
     if (tr.selection && !tr.docChanged) {
       const { from } = b.selection.main
       const active = v.activeImage
-      if (active && !insideImage(b, active.from, active.to)) return blockSet(b, editing)
+      if (active && !insideImage(b, active.from, active.to, true)) return blockSet(b, editing)
       let reveal = false
       v.decorations.between(from, from, (start, end, decoration) => {
         const widget = decoration.spec.widget
@@ -454,7 +487,20 @@ const blocks = StateField.define<ReturnType<typeof blockSet>>({
       })
       if (reveal) return blockSet(b, editing)
     }
-    if (editing !== v.editing || tr.docChanged || syntaxTree(a) !== syntaxTree(b)) return blockSet(b, editing)
+    if (editing !== v.editing || tr.docChanged || syntaxTree(a) !== syntaxTree(b)) {
+      let exposedAt = v.activeImage && tr.changes.mapPos(v.activeImage.from)
+      // Keep the caret visible after the closing delimiter of a newly inserted image.
+      if (tr.docChanged && tr.selection?.main.empty) {
+        const { head } = tr.selection.main
+        const line = b.doc.lineAt(head)
+        if (head === line.to && imageStart.test(line.text)) {
+          tr.changes.iterChangedRanges((_a, _b, from, to) => {
+            if (from <= line.from && to >= head) exposedAt = line.from
+          })
+        }
+      }
+      return blockSet(b, editing, exposedAt)
+    }
     return v
   },
   provide: (f) => [
@@ -506,7 +552,7 @@ export function skipParagraphGaps(transactions: readonly Transaction[], view: Ed
   const pointer = tr.isUserEvent('select.pointer')
   let target = head
   field.decorations.between(Math.max(0, head - 1), head, (from, to, value) => {
-    if (value !== paragraphGap) return
+    if (value !== paragraphGap && value !== quoteGap) return
     // Stepping back from the visible text just past the break crosses the whole gap.
     const back =
       tr.isUserEvent('delete.backward') ||

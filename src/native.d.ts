@@ -10,7 +10,7 @@ interface Window {
   }
   chrome?: {
     webview?: {
-      postMessage(command: `local:${string}` | `pdf:${string}` | 'library' | 'open' | 'ready' | 'painted' | 'minimize' | 'maximize' | 'close' | 'close-approved' | 'day' | 'night'): void
+      postMessage(command: `local:${string}` | `pdf:${string}` | 'library' | 'library-active' | 'library-inactive' | 'open' | 'ready' | 'painted' | 'minimize' | 'maximize' | 'close' | 'close-approved' | 'day' | 'night'): void
       addEventListener(event: 'message', callback: (event: MessageEvent) => void): void
       removeEventListener(event: 'message', callback: (event: MessageEvent) => void): void
     }

@@ -1,4 +1,5 @@
 import { brand } from './config'
+import Workbench, { startsOnWorkbench } from './Workbench'
 import { isImage } from './image'
 import ShareDialog, { type ShareTarget } from './ShareDialog'
 import { detailsStart, revealSection } from './details'
@@ -7,13 +8,14 @@ import { matchLanguages } from './codeLanguages'
 import { formatSelection } from './inlineFormat'
 import { formatLines, fencedBlock } from './blockEdit'
 import type { LocalDirectory } from './localFolder'
-import { localFiles } from './mode'
+import { libraryWindow, localFiles } from './mode'
 import { PageBar, SidebarPanels } from './Workspace'
 import ContextMenu from './ContextMenu'
 import { Loading } from './Loading'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,6 +59,7 @@ import { cloud, device, packaged, storageKey } from './mode'
 import { connect, logoutDevice, site, sync, syncStatus } from './sync'
 import Outline, { useDocumentStats } from './Outline'
 import { Appearance, useAppearance } from './Appearance'
+import { flushSync } from 'react-dom'
 import { chooseFile, fileName, exportText, exportZip, exportLibrary, importFiles, storeImage, uploadPrivateCopy } from './transfer'
 
 interface Draft {
@@ -219,7 +222,7 @@ function placeFromUrl(pathname: string, search: string): Place | null {
       return { kind: 'tags' }
     }
   }
-  return ['all', 'recent', 'star', 'tags', 'volume'].includes(kind)
+  return ['workbench', 'all', 'recent', 'star', 'tags', 'volume'].includes(kind)
     ? { kind: kind as Place['kind'], value: new URLSearchParams(search).get('path') || undefined }
     : null
 }
@@ -427,7 +430,11 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const phone = useSyncExternalStore(watchPhoneLayout, () => phoneLayout.matches)
   const owner = Boolean(session?.owner)
   const loc = useLocation()
-  const destination = placeFromUrl(loc.pathname, loc.search)
+  const route = placeFromUrl(loc.pathname, loc.search)
+  const canUseWorkbench = owner && !localFiles
+  const captureSave = useRef<HTMLButtonElement>(null)
+  const [capture, setCapture] = useState({ text: '', files: [] as File[], drafts: new Map<string, string>() })
+  const destination = route?.kind === 'workbench' && !canUseWorkbench ? null : route
   const [login, setLogin] = useState(!owner && loc.pathname === '/admin')
   const [sharing, setSharing] = useState<ShareTarget>()
   const canShare = owner && (!device || cloud)
@@ -515,6 +522,16 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const [future, setFuture] = useState<number[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [pending, setPending] = useState(new Map<number, {
+    draft: Draft
+    base: Draft | null
+    meta: typeof meta
+    conflict: boolean
+    privateBase: boolean
+  }>())
+  const unsaved = new Set(pending.keys())
+  if (dirty && draft?.id) unsaved.add(draft.id)
+  const hasChanges = dirty || pending.size > 0
   // Keep the editor mounted and visible until the user approves the route.
   const place = dirty ? null : destination
   const savedDraft = useRef<Draft | null>(null)
@@ -525,6 +542,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [copying, setCopying] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [tagInput, setTagInput] = useState('')
@@ -550,6 +568,19 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   }, [folded])
   const [conflict, setConflict] = useState(false)
   const [generation, resetEditor] = useState(0)
+  const syncedScroll = useRef<{ id: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    const saved = syncedScroll.current
+    syncedScroll.current = null
+    const container = sheet.current
+    if (!saved || saved.id !== draft?.id || !container) return
+    container.scrollTop = saved.top
+    // Wait for the editor to measure the newly mounted document.
+    const frame = requestAnimationFrame(() => {
+      if (container.scrollTop === 0) container.scrollTop = saved.top
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [generation, draft?.id])
   const importRef = useRef<HTMLInputElement>(null)
   const win = packaged && window.chrome?.webview
   function pickFiles() {
@@ -571,7 +602,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const backup = () => (device && !localFiles ? localStorage : sessionStorage)
   useEffect(() => {
     if (localFiles) window.chrome?.webview?.postMessage(dirty ? 'local:dirty' : 'local:clean')
-  }, [dirty])
+  }, [dirty, draft?.id])
   const draftKey = storageKey('tab:') + (draft?.id ?? 'new')
   const [recovery, setRecovery] = useState<Draft | null>(null)
   useEffect(() => {
@@ -766,6 +797,10 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     window.addEventListener('shanhe-pull', pulled)
     window.addEventListener('shanhe-conflict', notify)
     window.addEventListener('shanhe-delete-conflict', cancelled)
+    const onCopy = (event: StorageEvent) => {
+      if (event.key === 'shanhe:private-copy') void sync()
+    }
+    window.addEventListener('storage', onCopy)
     window.addEventListener('online', refresh)
     window.addEventListener('offline', refresh)
     document.addEventListener('visibilitychange', refresh)
@@ -777,6 +812,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       window.removeEventListener('shanhe-pull', pulled)
       window.removeEventListener('shanhe-conflict', notify)
       window.removeEventListener('shanhe-delete-conflict', cancelled)
+      window.removeEventListener('storage', onCopy)
       window.removeEventListener('online', refresh)
       window.removeEventListener('offline', refresh)
       document.removeEventListener('visibilitychange', refresh)
@@ -796,8 +832,19 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     location.replace('/index.html')
   }
 
+  useEffect(() => {
+    if (win) win.postMessage(cloud || libraryWindow ? 'library-active' : 'library-inactive')
+  }, [win])
+  const pendingLibraryLogin = useRef(libraryWindow && !cloud)
+  useEffect(() => {
+    if (pendingLibraryLogin.current && draft) {
+      pendingLibraryLogin.current = false
+      setPanel('account')
+    }
+  }, [draft])
   function openLibrary() {
-    if (localFiles && win) win.postMessage('library')
+    if (libraryWindow && !cloud) setPanel('account')
+    else if (win) win.postMessage('library')
     else if (!packaged) window.open('/admin', '_blank', 'noopener,noreferrer')
     else if (localStorage.getItem('shanhe:session')) void switchLibrary()
     else setPanel('account')
@@ -807,18 +854,22 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     setPanel(null)
     setError('')
     try {
-      const connected = packaged ? !!localStorage.getItem('shanhe:session') : (await webApi<Session>('/api/v1/me')).owner
+      const connected = packaged ? !!localStorage.getItem('shanhe:session') : (await webApi<Session>('/api/v1/me', { signal: AbortSignal.timeout(8000) })).owner
       if (!connected) {
         if (await ask('请先连接知识库', '打开知识库并登录站长账号，然后回到这里上传。', '打开知识库')) openLibrary()
         return
       }
       if (!await ask('上传到知识库？', '将《' + draft.title + '》和引用的本机图片上传到在线收件箱，保存为私密副本。同名笔记会自动编号。', '上传')) return
-      setUploading(true)
+      setCopying(true)
       const saved = await uploadPrivateCopy(draft)
+      if (packaged) {
+        try { localStorage.setItem('shanhe:private-copy', String(Date.now())) }
+        catch { /* The library also refreshes periodically. */ }
+      }
       toast('已上传私密副本《' + saved.title + '》')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '上传失败')
-    } finally { setUploading(false) }
+      toast(err instanceof Error ? err.message : '上传失败')
+    } finally { setCopying(false) }
   }
 
   async function changeAccount(exit: boolean) {
@@ -848,16 +899,13 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   }
 
   async function canSwitch(switchFile = false) {
-    if (saving || uploading || loadingNote) return false
-    if (localFiles && dirty) {
-      if (await save()) return true
-      if (!switchFile || composing) return false
-      const revision = edits.current
-      const discard = await ask('放弃修改并切换文件？', '当前文件未能保存。切换后将丢失未保存的修改。', '放弃并切换')
-      if (!discard || revision !== edits.current) return false
-      window.chrome?.webview?.postMessage('local:clean')
-      return true
+    if (copying || saving || uploading || loadingNote) return false
+    if (switchFile && (localFiles || (draft?.id && owner))) return !composing && !recovery
+    if (localFiles && pending.size) {
+      toast('请先保存文件树中标记的修改')
+      return false
     }
+    if (localFiles && dirty) return !!(await save())
     if (
       dirty &&
       draft?.title.trim() &&
@@ -883,7 +931,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       navigate(current.id ? '/notes/' + current.id : '/admin?new=1', { replace: true })
     }
     async function leaveEditor() {
-      if (savingForRoute.current === loc || uploading || loadingNote || composing) return stay()
+      if (savingForRoute.current === loc || copying || uploading || loadingNote || composing) return stay()
       const choice = await askUnsaved()
       if (!active) return
       if (choice === 'cancel' || revision !== edits.current) return stay()
@@ -943,11 +991,15 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     setLoadingNote(true)
     setError('')
     try {
-      const detail = await api<Note>(`/api/v1/notes/${id}?raw=1`).catch(err => {
-        if (localFiles && dirty) window.chrome?.webview?.postMessage('local:dirty')
-        throw err
-      })
-      if (dirty) clearBackup()
+      const detail = await api<Note>(`/api/v1/notes/${id}?raw=1`)
+      const cached = pending.get(id)
+      const next = new Map(pending)
+      next.delete(id)
+      if (dirty && draft?.id && draft.id !== id) {
+        next.set(draft.id, { draft, base: savedDraft.current, meta, conflict, privateBase })
+        try { backup().setItem(draftKey, JSON.stringify(draft)) } catch {}
+      } else if (dirty) clearBackup()
+      setPending(next)
       if (draft?.id && draft.id !== id) {
         if (historyMode === 'back') {
           setTrail((t) => t.slice(0, -1))
@@ -961,11 +1013,12 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       setFloating(null)
       setActiveLine(0)
       setCaret({ line: 1, column: 1 })
-      setPrivateBase(detail.visibility === 'private')
+      setPrivateBase(cached?.privateBase ?? detail.visibility === 'private')
       setPanel(null)
-      setConflict(false)
+      setConflict(cached?.conflict ?? false)
       resetEditor((v) => v + 1)
-      setDraft({
+      savedDraft.current = cached?.base ?? null
+      setDraft(cached?.draft ?? {
         id: detail.id,
         title: detail.title,
         body: detail.body ?? '',
@@ -974,8 +1027,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         visibility: detail.visibility,
         pinned: detail.pinned,
       })
-      setMeta({ createdAt: detail.createdAt, updatedAt: detail.updatedAt })
-      setDirty(false)
+      setMeta(cached?.meta ?? { createdAt: detail.createdAt, updatedAt: detail.updatedAt })
+      setDirty(!!cached)
       setTagInput('')
       if (historyMode !== 'route') navigate('/notes/' + id)
       if (owner)
@@ -984,6 +1037,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         } catch {}
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取笔记失败')
+      setCloseTarget(null)
       toast('读取笔记失败')
     } finally {
       setLoadingNote(false)
@@ -1039,7 +1093,30 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       void openNoteRef.current(requested, 'route')
       return
     }
-    if (destination) return
+    if (destination) {
+      initialised.current = true
+      return
+    }
+    if (!initialised.current && canUseWorkbench && !loc.search &&
+        ['/', '/index.html', '/admin'].includes(loc.pathname) && startsOnWorkbench()) {
+      // Keep unsaved editor drafts reachable even with a custom start page.
+      try {
+        const last = localStorage.getItem(storageKey('last'))
+        if (backup().getItem(storageKey('tab:new'))) {
+          initialised.current = true
+          setDraft(blankDocument())
+          return
+        }
+        if (last && backup().getItem(storageKey('tab:') + last) && notes.some(n => n.id === Number(last))) {
+          initialised.current = true
+          void openNoteRef.current(Number(last), 'route')
+          return
+        }
+      } catch { /* Storage is optional. */ }
+      initialised.current = true
+      navigate('/workbench', { replace: true })
+      return
+    }
     if (initialised.current && draft) {
       // A new account opens the empty offline cache before its first download.
       if (!cloud || draft.id || dirty || recovery || draft.body || !notes.length) return
@@ -1121,7 +1198,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
 
   useEffect(() => {
     const refresh = () => {
-      if (!document.hidden) list.reload()
+      if (!document.hidden && !localFiles) list.reload()
     }
     const network = () => {
       setOnline(device || navigator.onLine)
@@ -1142,7 +1219,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
   }, [owner, list.reload])
   useEffect(() => {
-    if (!draft?.id || !meta || loadingNote || saving || list.loading || list.error || !list.data) return
+    if (localFiles || !draft?.id || !meta || loadingNote || saving || list.loading || list.error || !list.data) return
     const latest = list.data.notes.find((n) => n.id === draft.id)
     if (!latest || latest.updatedAt !== meta.updatedAt) {
       if (latest && !cloud && latest.updatedAt < meta.updatedAt) return
@@ -1163,7 +1240,12 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           setDraft({ ...n, path: volume(n), tags: labels(n.tags), body: n.body ?? '' })
           setMeta({ createdAt: n.createdAt, updatedAt: n.updatedAt })
           setPrivateBase(n.visibility === 'private')
-          resetEditor((v) => v + 1)
+          if (cloud && textareaRef.current) {
+            textareaRef.current.applySyncedBody(n.body ?? '')
+          } else if (draft.body !== (n.body ?? '')) {
+            syncedScroll.current = { id, top: sheet.current?.scrollTop ?? 0 }
+            resetEditor((v) => v + 1)
+          }
           toast('已同步最新版本')
         })
         .catch(() => {})
@@ -1173,8 +1255,10 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
   }, [list.data, list.loading, list.error, draft?.id, meta, dirty, loadingNote, saving, toast])
   const [closing, setClosing] = useState(false)
+  const [closeTarget, setCloseTarget] = useState<number | null>(null)
   useEffect(() => {
     if (
+      localFiles ||
       !dirty ||
       !online ||
       !privateBase ||
@@ -1189,11 +1273,12 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       composing
     )
       return
-    if (destination || closing || leaving.current) return
+    if (destination || closing || closeTarget || leaving.current) return
     const timer = setTimeout(() => void saveRef.current(), device ? 650 : 1500)
     return () => clearTimeout(timer)
   }, [
     closing,
+    closeTarget,
     draft,
     dirty,
     loc,
@@ -1214,16 +1299,29 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     const host = window.chrome?.webview
     if (!host) return
     async function requestClose({ data }: MessageEvent) {
-      if (!data?.requestClose || closing || saving || uploading || composing || loadingNote) return
+      if (!data?.requestClose || closing || closeTarget || saving || uploading || composing || loadingNote) return
+      if (copying) {
+        toast('正在上传私密副本，请稍后关闭窗口')
+        return
+      }
       const revision = edits.current
-      if (dirty && draft) {
+      if (hasChanges) {
         setClosing(true)
         try {
-          const choice = await askUnsaved()
+          const choice = await askUnsaved(unsaved.size)
           if (choice === 'cancel' || revision !== edits.current) return
           if (choice === 'confirm') {
-            if (!(await saveRef.current())) return
-          } else clearBackup()
+            if (dirty && !(await saveRef.current())) return
+            if (pending.size) {
+              setCloseTarget(pending.keys().next().value!)
+              return
+            }
+          } else {
+            if (dirty) clearBackup()
+            for (const id of pending.keys()) {
+              try { backup().removeItem(storageKey('tab:') + id) } catch {}
+            }
+          }
         } finally {
           setClosing(false)
         }
@@ -1233,7 +1331,27 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
     host.addEventListener('message', requestClose)
     return () => host.removeEventListener('message', requestClose)
-  }, [closing, dirty, draft, draftKey, saving, uploading, composing, loadingNote])
+  }, [closing, closeTarget, pending, dirty, draft, draftKey, saving, uploading, copying, composing, loadingNote, toast])
+
+  // Activate each file before saving so the native bridge checks its own original bytes.
+  useEffect(() => {
+    if (!closeTarget || loadingNote || saving || closing) return
+    if (draft?.id !== closeTarget) {
+      void openNoteRef.current(closeTarget)
+      return
+    }
+    setCloseTarget(null)
+    setClosing(true)
+    void saveRef.current().then(saved => {
+      if (!saved) return
+      const next = pending.keys().next()
+      if (!next.done) setCloseTarget(next.value)
+      else {
+        leaving.current = true
+        window.chrome?.webview?.postMessage('close-approved')
+      }
+    }).finally(() => setClosing(false))
+  }, [closeTarget, draft?.id, loadingNote, saving, closing])
 
   useEffect(() => {
     if (!owner) return
@@ -1250,15 +1368,17 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
-        if (!reading) void saveRef.current()
+        if (place?.kind === 'workbench') {
+          captureSave.current?.click()
+        } else if (!reading && !place) void saveRef.current()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [owner, reading])
+  }, [owner, reading, place?.kind])
 
   useEffect(() => {
-    if (!dirty && !uploading) return
+    if (!hasChanges && !uploading && !copying) return
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (leaving.current) return
       event.preventDefault()
@@ -1291,7 +1411,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       document.removeEventListener('click', guard, true)
       window.removeEventListener('beforeunload', onBeforeUnload)
     }
-  }, [dirty, saving, uploading, draftKey, draft, composing, loadingNote, conflict, recovery, meta])
+  }, [hasChanges, dirty, saving, uploading, copying, draftKey, draft, composing, loadingNote, conflict, recovery, meta])
 
   async function remove(id = draft?.id) {
     if (!owner || localFiles || !id || busy || recovery || composing) return
@@ -1302,11 +1422,17 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     const name = active ? draft.title : note.title
     setSaving(true)
     try {
-      if (!await askDelete(name, active && dirty)) return
+      if (!await askDelete(name, unsaved.has(id))) return
       setDeleting(true)
       await api(`/api/v1/admin/notes/${id}`, {
         method: 'DELETE', headers: { 'If-Match': JSON.stringify(version) },
       })
+      if (pending.has(id)) {
+        const next = new Map(pending)
+        next.delete(id)
+        setPending(next)
+        try { backup().removeItem(storageKey('tab:') + id) } catch {}
+      }
       if (active) {
         clearBackup()
         if (place) {
@@ -1435,18 +1561,19 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     event.target.value = ''
     await uploadFile(file)
   }
-  async function uploadFile(file?: File) {
+  async function uploadFile(file?: File, pasted = false) {
     if (!file || !draft || uploading) return
     setUploading(true)
     setError('')
     try {
       const result = { url: await storeImage(file) }
-      const alt = file.name.replace(/\.[^.]+$/, '') || '图片'
+      const alt = pasted ? '' : file.name.replace(/\.[^.]+$/, '') || '图片'
+      // Remove inert before insertBlock restores the editor focus.
+      flushSync(() => setUploading(false))
       insertBlock(`![${alt}](${result.url})`)
       toast(localFiles ? '图片已保存到 assets' : '图片已上传')
     } catch (err) {
       setError(err instanceof Error ? err.message : '图片上传失败')
-    } finally {
       setUploading(false)
     }
   }
@@ -1482,12 +1609,12 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     setActiveLine(headingAt(outline.length, i => outline[i].line <= line))
   }
   const contextPath = place ? (place.kind === 'volume' ? place.value || inbox : inbox) : draft?.path || inbox
-  const busy = transferring || loadingNote || saving || uploading || deleting
+  const busy = copying || transferring || loadingNote || saving || uploading || deleting
   const detail = useFetch<Note>(draft?.id ? '/api/v1/notes/' + draft.id : null)
   const pageName = place ? place.value || sections.find((s) => s.kind === place.kind)?.label : draft?.title
   useEffect(() => {
-    document.title = (localFiles ? '本地文件 · ' : '') + (dirty ? '● ' : '') + (pageName || '未命名') + ' · ' + brand
-  }, [pageName, dirty])
+    document.title = (localFiles ? '本地文件 · ' : '') + (hasChanges ? '● ' : '') + (pageName || '未命名') + ' · ' + brand
+  }, [pageName, hasChanges])
   useEffect(() => {
     const wide = matchMedia('(min-width:920px)')
     const reset = () => setPanel((p) => (p === 'list' ? null : p))
@@ -1575,6 +1702,40 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       if (target) revealSection(target)
     }
   }, [owner, reading])
+  useEffect(() => {
+    const container = sheet.current
+    if (!container) return
+    let top: number | undefined
+    let frame = 0
+    const remember = () => {
+      if (top === undefined) top = container.scrollTop
+      container.classList.remove('link-modifier')
+    }
+    const restore = () => {
+      if (top === undefined || document.hidden) return
+      const position = top
+      top = undefined
+      frame = requestAnimationFrame(() => {
+        if (container.scrollTop === 0 && position > 0) container.scrollTop = position
+      })
+    }
+    const visibility = () => document.hidden ? remember() : restore()
+    const modifier = (event: KeyboardEvent) => {
+      container.classList.toggle('link-modifier', event.ctrlKey || event.metaKey)
+    }
+    const events = new AbortController()
+    const options = { signal: events.signal }
+    window.addEventListener('blur', remember, options)
+    window.addEventListener('focus', restore, options)
+    document.addEventListener('visibilitychange', visibility, options)
+    window.addEventListener('keydown', modifier, options)
+    window.addEventListener('keyup', modifier, options)
+    return () => {
+      events.abort()
+      cancelAnimationFrame(frame)
+    }
+  }, [generation, !!draft])
+
   const jumpTop = useCallback(() => {
     sheet.current?.scrollTo(0, 0)
     setPanel(null)
@@ -1805,7 +1966,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const next = future.at(-1)
   const state = !online
     ? '离线'
-    : uploading
+    : copying || uploading
       ? '上传中'
       : saving
         ? '保存中'
@@ -1945,6 +2106,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
             )}
           </button>
           <div className="identity-tools">
+            {canUseWorkbench && showContents && <IconButton name="workbench" label="工作台" action={() => go({ kind: 'workbench' })} />}
             <IconButton
               name="find"
               label="搜索笔记"
@@ -1975,7 +2137,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           files={<>
             <div className="rail-scroll" key={directory?.folder}>
               <nav>
-                {sections.map((s) => (
+                {sections.filter(s => s.kind !== 'all' && (canUseWorkbench || s.kind !== 'workbench')).map((s) => (
                   <button
                     key={s.kind}
                     className={place?.kind === s.kind ? 'here' : ''}
@@ -1983,7 +2145,6 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   >
                     <Ink name={s.icon} />
                     {s.label}
-                    {s.kind === 'all' && <small>{notes.length}</small>}
                   </button>
                 ))}
               </nav>
@@ -1995,12 +2156,13 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                     notes={notes}
                     paths={paths}
                     current={place ? null : draft?.id}
+                    unsaved={unsaved}
                     folder={directory.folder}
                     hasParent={directory.hasParent}
                     busy={busy || saving || uploading || loadingNote || deleting || !!recovery}
                     open={visit}
                     parent={() => void browseFolder('parent')}
-                    refresh={() => (dirty ? toast('请先保存修改') : location.reload())}
+                    refresh={() => (hasChanges ? toast('请先保存修改') : location.reload())}
                   />
                 )
               ) : (
@@ -2009,6 +2171,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   notes={notes}
                   paths={paths}
                   current={draft?.id}
+                  unsaved={unsaved}
                   place={place}
                   go={go}
                   open={visit}
@@ -2140,7 +2303,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
             />
           </div>
           <div className="crumb">
-            <Ink name="folder" size={15} />
+            <Ink name={place?.kind === 'workbench' ? 'workbench' : 'folder'} size={15} />
             {crumb.split('/').map((v, i, a) => (
               <span key={i}>
                 {i > 0 && <Ink name="right" size={11} />}
@@ -2197,7 +2360,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
               action={() => void uploadCurrent()} />}
             <IconButton name="library" label="打开知识库" action={openLibrary} />
           </>}
-          {owner && !localFiles && !(phone && !place && draft) && (
+          {owner && !localFiles && place?.kind !== 'workbench' && !(phone && !place && draft) && (
             <button className="phone-new mini" aria-label="快速新建" onClick={() => startNew(contextPath)}>
               <Ink name="new" />
             </button>
@@ -2275,7 +2438,11 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
             )}
           </div>
         )}
-        {place && (
+        {place?.kind === 'workbench' ? (
+          <Workbench {...props} profile={session?.profile} saveButton={captureSave} capture={capture} setCapture={setCapture} search={openSearch} notebooks={session?.notebooks}
+            reload={list.reload} busy={busy || list.loading || !list.data} pending={unsaved}
+            notify={toast} />
+        ) : place && (
           <IndexPage key={loc.pathname + loc.search} {...props} forgetEmpty={forgetEmpty} place={place} />
         )}
         {!draft && !place && (
@@ -2293,22 +2460,24 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           <div
             className={'reading-room' + (study ? ' compare' : '')}
             hidden={!!place}
-            inert={loadingNote || uploading || deleting || !!recovery}
+            inert={loadingNote || uploading || deleting || closing || !!closeTarget || !!recovery}
           >
             <article
               key={generation}
               ref={sheet}
               className="manuscript"
+              onMouseMove={event => event.currentTarget.classList.toggle('link-modifier', event.ctrlKey || event.metaKey)}
               onClickCapture={(event) => {
                 if (!(event.target instanceof Element)) return
                 const link = event.target.closest<HTMLElement>('[data-link], a[href]')
                 const href = link?.dataset.link ?? link?.getAttribute('href')
                 if (!href?.startsWith('#')) return
+                event.preventDefault()
+                if (!event.ctrlKey && !event.metaKey) return
                 let id = href.slice(1)
                 try { id = decodeURIComponent(id) } catch { return }
                 const index = outline.findIndex(h => h.slug === id || 'notes-heading-' + h.slug === id)
                 if (index < 0) return
-                event.preventDefault()
                 jump(outline[index].line, index)
               }}
               onCompositionStart={() => setComposing(true)}
@@ -2332,7 +2501,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                     value={draft.body}
                     handle={textareaRef}
                     format={format}
-                    onImage={(file) => void uploadFile(file)}
+                    onImage={(file, pasted) => void uploadFile(file, pasted)}
                     onChange={(body) => edit({ body })}
                     onSelection={setFloating}
                     onPosition={position}

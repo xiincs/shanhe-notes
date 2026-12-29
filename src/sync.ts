@@ -99,7 +99,7 @@ export async function remote<T>(path: string, init: RequestInit = {}, limit = 45
       credentials: 'omit',
       redirect: 'error',
       cache: 'no-store',
-      signal: controller.signal,
+      signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
     })
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
