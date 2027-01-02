@@ -74,8 +74,17 @@ export async function ask(title: string, message: ReactNode, action: string) {
 export async function askDelete(name: string, dirty: boolean) {
   return (await choose({
     title: '删除笔记',
-    message: <>确定要删除《{name || '未命名笔记'}》吗？<br />删除后无法恢复。{dirty && '未保存的修改也会丢失。'}</>,
+    message: <>确定要删除《{name || '未命名笔记'}》吗？<br />副本保存在本机回收站，恢复后将生成新的私密笔记。{dirty && '未保存的修改也会丢失。'}</>,
     action: '删除',
+    danger: true,
+  })) === 'confirm'
+}
+
+export async function askPurge(name: string) {
+  return (await choose({
+    title: '永久删除笔记',
+    message: <>确定要永久删除《{name || '未命名笔记'}》的本机副本吗？<br />删除后无法从回收站恢复。</>,
+    action: '永久删除',
     danger: true,
   })) === 'confirm'
 }

@@ -13,6 +13,9 @@ type Props = {
   paths: string[]
   current?: number | null
   folder: string
+  fileAction: (command: 'trash-file' | 'restore-file' | 'undo-save') => void
+  canUndo: boolean
+  canRestore: boolean
   hasParent: boolean
   busy: boolean
   open: (id: number) => void
@@ -34,8 +37,23 @@ function folderName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() || path
 }
 
-// Read-only file tree for the local Markdown reader, styled after the library Tree.
-export default function LocalTree({ notes, paths, current, unsaved, folder, hasParent, busy, open, parent, refresh }: Props) {
+// File commands run through the native host against the current directory listing.
+export default function LocalTree({ notes, paths, current, unsaved, folder, hasParent, fileAction, canUndo, canRestore, busy, open, parent, refresh }: Props) {
+  // The native listing allocates new ids on every scan.
+  function fileKey(id: number | string) {
+    if (typeof id === 'string') return 'dir:' + id
+    const note = notes.find(n => n.id === id)
+    return note ? (note.notebook ?? '') + '/' + note.title : ''
+  }
+  const [hidden, setHidden] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(storageKey('hidden:LocalTree') + ':' + folder) || '[]') } catch { return [] }
+  })
+  const [showHidden, setShowHidden] = useState(false)
+  function toggleHidden(id: number | string) {
+    const next = hidden.includes(fileKey(id)) ? hidden.filter(key => key !== fileKey(id)) : [...hidden,fileKey(id)]
+    localStorage.setItem(storageKey('hidden:LocalTree') + ':' + folder, JSON.stringify(next))
+    setHidden(next)
+  }
   const root = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<Layout>(() => readLayout(folder))
   const { branches, byId } = useMemo(() => buildTree(paths, notes, []), [paths, notes])
@@ -93,11 +111,13 @@ export default function LocalTree({ notes, paths, current, unsaved, folder, hasP
   function rows(parentPath: string): React.ReactNode {
     const { folders, leaves } = branches.get(parentPath) ?? { folders: [], leaves: [], count: 0 }
     return <>
-      {folders.map(path => {
+      {folders.filter(path => showHidden || !hidden.includes(fileKey(path))).map(path => {
         const name = basename(path)
         const folded = closed.has(path)
         return <div key={'folder:' + path} className="branch">
           <div className="branch-label" data-book={path}>
+            <button title={hidden.includes(fileKey(path)) ? '取消隐藏笔记本' : '隐藏笔记本'}
+              className="local-hide" onClick={() => toggleHidden(path)}>···</button>
             <button aria-label={(folded ? '展开' : '折叠') + name} aria-expanded={!folded} onClick={() => toggle(path)}>
               <Ink name="disclosure" size={12} />
             </button>
@@ -112,10 +132,10 @@ export default function LocalTree({ notes, paths, current, unsaved, folder, hasP
           </div>
         </div>
       })}
-      {leaves.map(id => {
+      {leaves.filter(id => showHidden || !hidden.includes(fileKey(id))).map(id => {
         const note = byId.get(id)!
         const here = id === current
-        return <div className="note-row" key={id} data-note-id={id}>
+        return <div className="note-row" key={id} data-hidden={hidden.includes(fileKey(id)) || undefined} data-note-id={id}>
           <button className={'leaf' + (here ? ' here' : '')} aria-current={here ? 'page' : undefined}
             title={note.title} onClick={() => open(id)}>
             <Ink name="md" size={15} />
@@ -137,7 +157,16 @@ export default function LocalTree({ notes, paths, current, unsaved, folder, hasP
           <Ink name="refresh" size={16} />
         </button>
       </div>
-      <div className="volumes" role="group" aria-label="文件树" onKeyDown={onKeyDown}>{rows('')}</div>
+      <div className="file-actions">
+        {current && <button disabled={busy} onClick={() => fileAction('trash-file')}>移入回收站</button>}
+        {canRestore && <button disabled={busy} onClick={() => fileAction('restore-file')}>恢复最近删除</button>}
+        {canUndo && <button disabled={busy} onClick={() => fileAction('undo-save')}>撤销上次保存</button>}
+      </div>
+      <div className="tree-visibility">
+        <button onClick={() => setShowHidden(!showHidden)}>{showHidden ? '收起隐藏项' : '显示隐藏项'} ({hidden.length})</button>
+        {current && <button onClick={() => toggleHidden(current)}>{hidden.includes(fileKey(current)) ? '取消隐藏' : '隐藏当前'}</button>}
+      </div>
+      <div className="volumes"  role="group" aria-label="文件树" onKeyDown={onKeyDown}>{rows('')}</div>
       <div className="tree-space" />
     </div>
   </>

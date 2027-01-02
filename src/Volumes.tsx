@@ -3,13 +3,14 @@ import { Ink, type Glyph } from './Ink'
 import { dateLabel, type Note } from './data'
 import { NoteFlags, NoteIcon, statusLabel } from './NoteStatus'
 
-export type Place = { kind: 'workbench' | 'all' | 'recent' | 'star' | 'tags' | 'volume'; value?: string }
+export type Place = { kind: 'workbench' | 'all' | 'recent' | 'star' | 'tags' | 'volume' | 'trash'; value?: string }
 export const sections: { kind: Place['kind']; icon: Glyph; label: string }[] = [
   { kind: 'workbench', icon: 'workbench', label: '工作台' },
   { kind: 'all', icon: 'library', label: '全部笔记' },
   { kind: 'recent', icon: 'recent', label: '最近编辑' },
   { kind: 'star', icon: 'star', label: '收藏' },
   { kind: 'tags', icon: 'tags', label: '标签' },
+  { kind: 'trash', icon: 'trash', label: '回收站' },
 ]
 export const inbox = '收件箱'
 export const prefix = '册：'

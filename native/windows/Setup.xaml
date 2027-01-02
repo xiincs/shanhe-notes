@@ -172,7 +172,7 @@
       </Border>
       <Image x:Name="Wordmark" Width="148" Height="37" Margin="0,18,0,0" RenderOptions.BitmapScalingMode="HighQuality"/>
       <Viewbox Width="148" Stretch="Uniform" Margin="0,6,0,0">
-        <TextBlock FontFamily="Segoe UI" FontSize="16" Foreground="#4667CF">山河笔记</TextBlock>
+        <TextBlock FontFamily="Segoe UI" FontSize="16" Foreground="#4667CF">notes.lvming.xin</TextBlock>
       </Viewbox>
       <TextBlock x:Name="Description" TextAlignment="Center" Margin="0,14,0,0"
                  Foreground="#646A73" MaxWidth="480" FontSize="15">离线书写，联网同步</TextBlock>

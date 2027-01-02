@@ -249,7 +249,7 @@ func (s *memStore) saveMedia(data []byte, ext string) (string, error) {
 	}
 	name := token(15) + "." + ext
 	if s.dir != "" {
-		return name, os.WriteFile(filepath.Join(s.dir, "media", name), data, 0600)
+		return name, os.WriteFile(filepath.Join(s.dir, "assets", name), data, 0600)
 	}
 	s.mu.Lock()
 	s.media[name] = memMedia{data: append([]byte(nil), data...), mime: mime}
@@ -262,7 +262,10 @@ func (s *memStore) readMedia(name string) ([]byte, string, bool, error) {
 		return nil, "", false, nil
 	}
 	if s.dir != "" {
-		b, err := os.ReadFile(filepath.Join(s.dir, "media", name))
+		b, err := os.ReadFile(filepath.Join(s.dir, "assets", name))
+		if errors.Is(err, os.ErrNotExist) {
+			b, err = os.ReadFile(filepath.Join(s.dir, "media", name))
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, "", false, nil
 		}

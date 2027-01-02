@@ -10,6 +10,7 @@ type Response = {
   directories: string[]
   folders: string[]
   files: LocalFile[]
+  recoverable?: boolean
   hasParent: boolean
   selected: number
   folder: string
@@ -56,7 +57,7 @@ async function load(command: string) {
   return doc
 }
 
-export type LocalDirectory = Pick<Response, 'folder' | 'directories' | 'folders' | 'hasParent'> & { selected: number }
+export type LocalDirectory = Pick<Response, 'recoverable' | 'folder' | 'directories' | 'folders' | 'hasParent'> & { selected: number }
 let directory: LocalDirectory
 // Native indices are scoped to a listing. Never use them as note IDs.
 const indices = new Map<number, number>()
@@ -81,12 +82,12 @@ function applyListing(listing: Response) {
     }
   })
   directory = {
-    folder, directories, folders: listing.folders ?? listing.directories ?? [], hasParent,
+    recoverable:listing.recoverable, folder, directories, folders: listing.folders ?? listing.directories ?? [], hasParent,
     selected: entries[index]?.id ?? 0,
   }
 }
 
-export async function changeDirectory(command: 'pick' | 'parent' | `child:${number}`) {
+export async function changeDirectory(command: 'trash-file' | 'restore-file' | 'undo-save' | 'pick' | 'parent' | `child:${number}`) {
   const listing = await request(command)
   if (listing.cancelled) return
   applyListing(listing)
@@ -114,12 +115,22 @@ export async function folderApi(path: string, init: RequestInit) {
   const match = /^\/api\/v1\/(admin\/)?notes\/(\d+)$/.exec(url.pathname)
   const entry = entries.find(n => n.id === Number(match?.[2]))
   if (!entry) throw new Error('当前目录中没有此文件')
-  if (init.method === 'PUT' && match?.[1] && active === entry.id) {
+  if (init.method === 'PUT' && match?.[1] && active !== entry.id) {
+    if (new Headers(init.headers).get('If-Match') !== JSON.stringify(entry.updatedAt))
+      throw new Error('对照文件已变更，请重新打开')
+    const input: NoteInput = JSON.parse(String(init.body))
+    await request('side:' + indices.get(entry.id) + ':' + input.body)
+    bodies.set(entry.id, input.body)
+    entry.updatedAt = new Date().toISOString()
+  } else if (init.method === 'PUT' && match?.[1] && active === entry.id) {
     const input: NoteInput = JSON.parse(String(init.body))
     await request('save:' + input.body)
     bodies.set(entry.id, input.body)
     entry.updatedAt = new Date().toISOString()
   } else if (!init.method || init.method === 'GET') {
+    if (url.searchParams.has('peer')) {
+      return {...entry, body:(await request('peer:' + indices.get(entry.id))).body}
+    }
     if (url.searchParams.has('raw') && active !== entry.id) {
       const doc = await load('select:' + indices.get(entry.id))
       active = entry.id

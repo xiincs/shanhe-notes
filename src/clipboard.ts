@@ -11,6 +11,15 @@ const markdown = new Turndown({
   emDelimiter: '*',
 })
 markdown.use(gfm)
+// The heading prefix already prevents an ordered list. Keep ordinary
+// paragraphs escaped so pasting "1. text" there doesn't create a list.
+markdown.addRule('numberedHeading', {
+  filter: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+  replacement(content, node) {
+    const title = content.replace(/^((?:\*\*)?\d+)\\\.(?=\s)/, '$1.')
+    return '\n\n' + '#'.repeat(Number(node.nodeName[1])) + ' ' + title + '\n\n'
+  },
+})
 markdown.addRule('summary', {
   filter: 'summary',
   replacement: title => '<summary>' + title.trim() + '</summary>\n\n',
@@ -51,8 +60,20 @@ function mathMLSource(math: Element) {
     const row = name.parentElement
     if (row?.localName === 'mrow' && row.childElementCount === 1) row.replaceWith(name)
   }
-  return MathMLToLaTeX.convert(new XMLSerializer().serializeToString(copy))
-    .replaceAll('\\overset{ˉ}', '\\bar').trim()
+  // KaTeX MathML uses mover for accents. The converter can emit an
+  // argument-less \overline inside \overset, which is invalid TeX.
+  let tex = MathMLToLaTeX.convert(new XMLSerializer().serializeToString(copy))
+  if (copy.querySelector('mover[accent="true"]')) {
+    tex = tex.replaceAll('\\overset{ˉ}', '\\bar')
+      .replaceAll('\\overset{\\overline}', '\\overline')
+      .replaceAll('\\overset{⃗}', '\\vec')
+      .replaceAll('\\overset{\\sim}', '\\tilde')
+      .replaceAll('\\overset{\\cdot}', '\\dot')
+      .replaceAll('\\overset{\\cdot\\cdot}', '\\ddot')
+  }
+  // Spaced apostrophes would start separate superscripts in KaTeX.
+  return tex.replace(/\^\{((?:'\s*)+)\}/g, (_, primes: string) =>
+    '^{' + primes.replace(/'\s*/g, '\\prime ').trim() + '}').trim()
 }
 
 function formulaMarker(tex: string, display: boolean) {

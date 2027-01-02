@@ -20,6 +20,9 @@ def exercise(page):
         data.setData('text/html', html)
         el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}))
     }""", r"""
+    <h2>1. DeepSeek</h2>
+    <p><math><mover accent="true"><mi>z</mi><mo stretchy="true">‾</mo></mover></math>
+    and <math><msup><mi>y</mi><mrow><mo>′</mo><mo>′</mo></mrow></msup></math></p>
     <p>Inline <span class="katex"><math><semantics><mi>x</mi>
     <annotation encoding="application/x-tex">x_i^2+\sqrt{y}</annotation></semantics></math>
     <span>duplicate</span></span> and <math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></p>
@@ -39,7 +42,8 @@ def exercise(page):
     <span><img src="b.png"></span><![endif]>
     <p>End <code>\(x\)</code></p>""")
     lines = content.locator('.cm-line').all_text_contents()
-    assert lines == [r'Inline $x_i^2+\sqrt{y}$ and $\frac{1}{2}$', '', '$$', r'\frac{a_1}{b_2}', '$$', '',
+    assert lines == ['## 1. DeepSeek', '', r'$\overline{z}$ and $y^{\prime \prime}$', '',
+                     r'Inline $x_i^2+\sqrt{y}$ and $\frac{1}{2}$', '', '$$', r'\frac{a_1}{b_2}', '$$', '',
                      'Chat $c_1$ $Θ(n2)$', '', '$$', r'\boxed{x_2}', '$$', '',
                      r'平均时间是 $\Theta(f(n))$，下界是 $\Omega(f(n))$。', '', '$$',
                      r'T_{\text{avg}}(n)=\frac{\sum T_{\text{case}}(n)}{\text{输入数量}}',
@@ -47,7 +51,8 @@ def exercise(page):
                      '$$', r'\begin{matrix}1 & 2 \\ 3 & 4\end{matrix}', '$$', '',
                      '$$', r'\in \mathbb{R}', '$$', '', r'End `\(x\)`'], lines
     toggle.click()
-    expect(content.locator('.katex')).to_have_count(13)
+    expect(content.locator('.katex')).to_have_count(15)
+    expect(content.locator('.katex-error')).to_have_count(0)
     expect(content.locator('.katex-display')).to_have_count(6)
 
 

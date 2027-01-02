@@ -111,7 +111,7 @@ export function Appearance({
       </button>
       <button className="action" onClick={focus}>
         <Ink name="focus" />
-        专注书写<kbd>F8</kbd>
+        专注阅读<kbd>F8</kbd>
       </button>
     </div>
   )

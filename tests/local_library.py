@@ -35,6 +35,16 @@ def verify(page, temp):
     title = Path(filename).stem
     topics = re.findall(r'^#+\s+(.+)', expected, re.M)
     page.set_default_timeout(10000)
+    # Give the browser a temporary save destination in place of a native dialog.
+    page.add_init_script("""window.showSaveFilePicker = async () => ({
+      createWritable: async () => new WritableStream({write(blob) {
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = 'archive.zip'
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      }})
+    })""")
     page.goto(origin+'/local')
     page.locator('.cm-content').wait_for()
     page.evaluate('navigator.serviceWorker.ready.then(() => true)')
@@ -58,11 +68,11 @@ def verify(page, temp):
     assert pic.evaluate('img=>img.style.zoom')=='0.5'
     assert '**' not in page.locator('.cm-content').inner_text()[:200]
     pic.click()
-    text=page.get_by_label('Markdown 内容')
-    expect(text).to_be_visible()
-    text.fill(text.input_value().replace('50%','67%'))
-    page.get_by_role('button', name='应用', exact=True).click()
-    expect(pic).to_have_css('zoom','0.67')
+    expect(page.locator('.ink-image-source')).to_contain_text('50%')
+    pic.click(button='right')
+    page.get_by_role('menuitem', name='缩放图片').hover()
+    page.get_by_role('menuitem', name='150%', exact=True).click()
+    expect(pic).to_have_css('zoom','1.5')
     page.keyboard.press('Control+z')
     expect(pic).to_have_css('zoom','0.5')
     page.get_by_label('阅读与排版').click()

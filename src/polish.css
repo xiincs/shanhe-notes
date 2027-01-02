@@ -1,0 +1,122 @@
+.tree-visibility,.file-actions { display:flex; gap:8px; padding:4px 14px; font-size:12px; color:var(--muted); flex-wrap:wrap }
+.tree-visibility button:hover,.file-actions button:hover { color:var(--accent) }
+.note-row[data-hidden] { opacity:.65 }
+.manuscript,.cm-scroller,.reference-scroll,.reading-room { overscroll-behavior-x:none }
+.wb-list-header { min-width:0 }
+.wb-columns[data-agenda] .wb-books { display:none }
+.wb-books { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 8px; max-height:20cqh; overflow-y:auto }
+.wb-books span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.wb .wb-books button { border:1px solid #9099aa55; border-radius:6px; padding:10px 14px; background:var(--card) }
+.wb .wb-books button { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 12px }
+.wb .wb-books button:hover, .wb .wb-excerpt:hover:enabled { border-color:var(--accent); color:var(--accent) }
+.wb-books small { font-variant-numeric:tabular-nums }
+.wb-books svg { color:var(--accent) }
+.wb .wb-side { overflow-y:auto; overflow-x:hidden; scrollbar-width:thin }
+.wb .wb-review { display:flex; flex-direction:column; flex:1 0 auto; margin:14px 0 8px; padding:0; border:0 }
+.wb .wb-review h2 { flex:none }
+.wb .wb-excerpt > * { flex:none; max-width:100%; min-width:0 }
+.wb .wb-review h2 > button { background:transparent; gap:5px }
+.wb .wb-review h2 > button:hover:enabled { background:transparent; color:var(--accent) }
+.wb-quick { position:relative; isolation:isolate }
+.wb-quick::before {
+ content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; pointer-events:none;
+ background:radial-gradient(circle var(--radius,68px) at var(--glow,25% 0%),#6396ff,#8d72ff88,transparent);
+ mask:linear-gradient(white 0 0) content-box,linear-gradient(white 0 0);
+ mask-composite:exclude; opacity:.8; transition:opacity .2s
+}
+.wb-quick:hover::before { --radius:240px; padding:2px; opacity:1 }
+@property --spark {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 20%;
+}
+@property --spark-y {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+@keyframes shimmer {
+  0%, 100% { --spark:20%; --spark-y:0% }
+  36% { --spark:100%; --spark-y:0% }
+  41% { --spark:100%; --spark-y:100% }
+  86% { --spark:0%; --spark-y:100% }
+  91% { --spark:0%; --spark-y:0% }
+}
+
+
+@media (prefers-reduced-motion:reduce) { .wb-quick::before { animation:none } }
+.reference { position:relative }
+.reference header select { min-width:0; flex:1 }
+.reference header button { white-space:nowrap; color:var(--accent) }
+.reference textarea { flex:1; resize:none; padding:18px; background:var(--paper); color:var(--ink); line-height:1.75 }
+.pane-grip { position:absolute; left:-4px; width:9px; top:0; bottom:0; cursor:col-resize; touch-action:none; z-index:3 }
+.pane-grip:hover { background:#5186ef55 }
+.compare { overflow-x:auto }
+.compare > :is(.reference,.manuscript) { min-width:240px }
+.notes-markdown .md-code pre,.notes-markdown .md-code code { background:#f6f8fb; color:#24334a }
+.md-code :is(.hljs-keyword,.hljs-literal) { color:#9241a8 }
+.md-code :is(.hljs-string,.hljs-attr) { color:#14634c }
+.md-code :is(.hljs-title,.hljs-number,.hljs-built_in) { color:#205aa5 }
+
+.wb .wb-side .wb-planner { flex:none }
+.file-actions { max-height:150px; overflow:auto; flex:none }
+.file-actions > div { width:100%; overflow-wrap:anywhere }
+.file-actions button { padding:3px }
+.colophon button:not(.mini):hover .saved-icon { color:currentColor }
+@media (min-width:920px) {
+  .desk .colophon .mini { height:23px }
+  .reading-room.compare { overflow-x:auto }
+}
+
+.reading-room { overscroll-behavior-x:none }
+.reading-room.compare { scrollbar-width:thin }
+.reference header button[draggable] { cursor:grab; font-size:18px; padding:0 4px }
+.reference header { gap:6px; flex-wrap:wrap; height:auto }
+.reference header select { min-width:60px }
+.reference textarea { min-height:0; font-family:var(--mono) }
+.tree-visibility,.file-actions { align-items:center; line-height:1.5 }
+.note-row[data-hidden] { opacity:.55 }
+.file-actions > div { display:flex; gap:6px; align-items:center }
+.file-actions > div button { flex:none }
+
+.wb-quick:not(:hover)::before {
+  background:radial-gradient(circle 72px at var(--spark) var(--spark-y),#5697fe,#8d72ff88,transparent)
+}
+@media (prefers-reduced-motion:no-preference) {
+ .wb-quick::before { animation:shimmer 10s linear infinite }
+}
+
+.branch[data-hidden] > .branch-label { opacity:.65 }
+.notes-markdown .md-code :is(.hljs-selector-tag,.hljs-keyword,.hljs-literal) { color:#783698 }
+.notes-markdown .md-code :is(.hljs-string,.hljs-attr,.hljs-addition) { color:#156047 }
+.notes-markdown .md-code :is(.hljs-number,.hljs-type,.hljs-variable) { color:#954612 }
+.notes-markdown .md-code :is(.hljs-title,.hljs-built_in,.hljs-tag) { color:#175da5 }
+.notes-markdown .md-code :is(.hljs-comment,.hljs-quote) { color:#546377 }
+.notes-markdown .md-code .hljs-deletion { color:#a7343c }
+
+.local-tree .branch-label .local-hide { order:3; width:25px; flex:none; opacity:.4 }
+.local-tree .branch-label .local-hide:hover { opacity:1; color:var(--accent) }
+.file-actions,.tree-visibility { padding:3px 10px; gap:5px }
+.file-actions button,.tree-visibility button { color:inherit; border-radius:5px; font-size:12px }
+.file-actions button:hover,.tree-visibility button:hover { background:var(--hover) }
+
+.wb .wb-books { min-width:0; scrollbar-width:thin }
+.tree-visibility button,.file-actions button { line-height:1.6 }
+.file-actions small { width:100%; padding:4px }
+.reference-scroll { min-height:0; overflow:auto }
+.reference > header { flex:none }
+
+@media (max-width:740px) {
+  .wb .wb-books button { padding:7px 10px }
+}
+@media (prefers-reduced-motion:reduce) {
+}
+.reference:has(textarea) header { min-height:36px }
+.reference > [role=alert] { font-size:13px; padding:6px 12px; color:#bc4242 }
+.recycle-page p, .recycle-empty { color:var(--muted); font-size:13px }
+.recycle-page p { margin:8px 0 24px }
+.recycle-page article button { display:flex; align-items:center; padding:6px 8px; border-radius:5px; font-size:13px; color:var(--accent) }
+.recycle-page article button:hover { background:var(--hover) }
+.recycle-page article button:last-child:hover svg { color:#d44b45 }
+.recycle-empty { display:grid; justify-items:center; gap:12px; padding:12vh 0 }
+.tree-heading .mini[aria-pressed=true] { color:var(--accent) }

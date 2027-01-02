@@ -19,6 +19,8 @@ type Props = VolumeProps & {
   ref: Ref<TreeHandle>
   max: number
   busy: boolean
+  recordLayout: (undo: () => void) => void
+  undoFile: () => void
   change: (change: TreeChange) => Promise<boolean>
   remove: (key: TreeKey) => void
   fileAt: (path: string, moveDraft: boolean) => void
@@ -39,7 +41,21 @@ function readLayout(): Layout {
 
 const rowButtons = '.branch-open,.leaf'
 export default function Tree({ ref, notes, paths, current, unsaved, place, go, open, create, max, busy,
-  change, remove, fileAt, importFiles, notify, search, share }: Props) {
+  change, recordLayout, undoFile, remove, fileAt, importFiles, notify, search, share }: Props) {
+  const [hidden, setHidden] = useState<TreeKey[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey('hidden:Tree')) || '[]')
+      return Array.isArray(saved) ? saved : []
+    } catch { return [] }
+  })
+  const [showHidden, setShowHidden] = useState(false)
+  const visibilityLabel = showHidden ? "收起隐藏项" : "显示隐藏项"
+  function toggleHidden(id: TreeKey) {
+    const next = hidden.includes(id) ? hidden.filter(key => key !== id) : [...hidden, id]
+    try { localStorage.setItem(storageKey('hidden:Tree'), JSON.stringify(next)) }
+    catch { notify('无法持久保存隐藏配置') }
+    setHidden(next)
+  }
   const root = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<Layout>(() => create ? readLayout() : { closed: [], order: [] })
   const [cut, setCut] = useState<TreeKey>()
@@ -116,6 +132,7 @@ export default function Tree({ ref, notes, paths, current, unsaved, place, go, o
       if (error) { notify(error); return false }
       if (!await change({ kind: 'move', key, path })) return false
     }
+    if (!moved && drop) recordLayout(() => setLayout(layout))
     const dest = folder ? parentOf(path) : path
     const nextKey = folder ? path : key
     const translate = (p: string) => folder ? rebase(p, key, path) : p
@@ -199,11 +216,15 @@ export default function Tree({ ref, notes, paths, current, unsaved, place, go, o
       add('取消剪切', 'close', () => setCut(undefined), 'Esc')
     }
     if (key === undefined) {
-      add(allClosed ? '展开全部笔记本' : '折叠全部笔记本', 'collapse', toggleAll, undefined, false, !!items.length)
-      if (create && layout.order.length) add('恢复默认排序', 'undo', () => setLayout(prev => ({ ...prev, order: [] })))
+      add(allClosed ? '展开全部笔记本' : '折叠全部笔记本', allClosed ? 'expandAll' : 'collapse', toggleAll, undefined, false, !!items.length)
+      if (create && layout.order.length) add('恢复默认排序', 'undo', () => {
+        recordLayout(() => setLayout(layout))
+        setLayout(prev => ({ ...prev, order: [] }))
+      })
       add('搜索笔记', 'find', search, 'Ctrl K')
     } else if (create && key !== inbox) {
       const branch = typeof key === 'string' ? branches.get(key) : undefined
+      add(hidden.includes(key) ? '取消隐藏' : branch ? '隐藏笔记本' : '隐藏笔记', 'collapse', () => toggleHidden(key))
       add(branch ? '移除空笔记本' : '删除笔记', 'trash', () => remove(key), 'Del',
         busy || !!branch?.count || !!branch?.folders.length, true)
     }
@@ -216,6 +237,11 @@ export default function Tree({ ref, notes, paths, current, unsaved, place, go, o
     if (e.nativeEvent.isComposing || e.altKey || e.shiftKey) return
     const target = e.target as HTMLElement
     const key = rowKey(target)
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      undoFile()
+      return
+    }
     if (key === undefined) return
     const mod = e.ctrlKey || e.metaKey
     const shortcut = mod ? 'Ctrl ' + e.key.toUpperCase() : e.key === 'Delete' ? 'Del' : e.key === 'Escape' ? 'Esc' : e.key
@@ -250,11 +276,11 @@ export default function Tree({ ref, notes, paths, current, unsaved, place, go, o
   function rows(parent: string): React.ReactNode {
     const { folders, leaves } = branches.get(parent)!
     return <>
-      {folders.map(path => {
+      {folders.filter(path => showHidden || !hidden.includes(path)).map(path => {
         const name = basename(path)
         const folded = closed.has(path)
         const here = place?.kind === 'volume' && place.value === path
-        return <div key={'folder:' + path} className="branch">
+        return <div key={'folder:' + path} className="branch" data-hidden={hidden.includes(path) || undefined}>
           <div className={'branch-label' + (here ? ' here' : '')} data-book={path}
             data-cut={cut === path || undefined} {...drag.row(path)}>
             <button aria-label={(folded ? '展开' : '折叠') + name} aria-expanded={!folded} onClick={() => toggle(path)}>
@@ -276,10 +302,10 @@ export default function Tree({ ref, notes, paths, current, unsaved, place, go, o
           </div>
         </div>
       })}
-      {leaves.map(id => {
+      {leaves.filter(id => showHidden || !hidden.includes(id)).map(id => {
         const note = byId.get(id)!
         const here = !place && id === current
-        return <div className="note-row" key={id} data-note-id={id} data-cut={cut === id || undefined} {...drag.row(id)}>
+        return <div className="note-row" key={id} data-hidden={hidden.includes(id) || undefined} data-note-id={id} data-cut={cut === id || undefined} {...drag.row(id)}>
           <button className={'leaf' + (here ? ' here' : '')} aria-current={here ? 'page' : undefined}
             title={note.title} aria-description={statusLabel(note)} onClick={() => open(id)}>
             <Ink name="md" size={15} />
@@ -301,14 +327,18 @@ export default function Tree({ ref, notes, paths, current, unsaved, place, go, o
         {!place && active && <button className="mini" title="定位当前笔记" aria-label="定位当前笔记" onClick={locate}>
           <Ink name="focus" size={16} />
         </button>}
+        <button className="mini" title={visibilityLabel} aria-label="显示隐藏项" aria-pressed={showHidden}
+          onClick={() => setShowHidden(value => !value)}>
+          <Ink name={showHidden ? 'eye' : 'eyeOff'} size={16}/>
+        </button>
         <button className="mini" title={collapseLabel} aria-label={collapseLabel} onClick={toggleAll}>
-          <Ink name={allClosed ? 'plus' : 'collapse'} size={16} />
+          <Ink name={allClosed ? 'expandAll' : 'collapse'} size={16} />
         </button>
         {create && <button className="mini" title="新建笔记本" aria-label="新建笔记本" onClick={() => showBook()}>
           <Ink name="plus" />
         </button>}
       </div>
-      <div className="volumes" role="group" aria-label="文件树" onKeyDown={onKeyDown}>{rows('')}</div>
+      <div className="volumes"  role="group" aria-label="文件树" onKeyDown={onKeyDown}>{rows('')}</div>
       <div className="tree-space" data-drop={drag.rootDrop ? 'inside' : undefined}>
         {drag.source !== undefined && <span>{rootLabel}</span>}
       </div>

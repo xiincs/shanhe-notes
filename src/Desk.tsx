@@ -1,4 +1,5 @@
 import { brand } from './config'
+import { ComparePane } from './ComparePane'
 import Workbench, { startsOnWorkbench } from './Workbench'
 import { isImage } from './image'
 import ShareDialog, { type ShareTarget } from './ShareDialog'
@@ -50,7 +51,7 @@ const Writer = lazy(() => import('./Writer'))
 import { ApiError, api, webApi, dateLabel, safeAvatar, useFetch, type Note, type Session, type Visibility } from './data'
 import { useApp } from './app-context'
 import { navigate } from './router'
-import { ask, askDelete, askUnsaved } from './ConfirmDialog'
+import { ask, askDelete, askPurge, askUnsaved } from './ConfirmDialog'
 import { lazy, Suspense } from 'react'
 const Markdown = lazy(() => import('./Markdown'))
 const PrintCopy = lazy(() => import('./PrintCopy'))
@@ -222,7 +223,7 @@ function placeFromUrl(pathname: string, search: string): Place | null {
       return { kind: 'tags' }
     }
   }
-  return ['workbench', 'all', 'recent', 'star', 'tags', 'volume'].includes(kind)
+  return ['workbench', 'all', 'recent', 'star', 'tags', 'volume', 'trash'].includes(kind)
     ? { kind: kind as Place['kind'], value: new URLSearchParams(search).get('path') || undefined }
     : null
 }
@@ -434,7 +435,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const canUseWorkbench = owner && !localFiles
   const captureSave = useRef<HTMLButtonElement>(null)
   const [capture, setCapture] = useState({ text: '', files: [] as File[], drafts: new Map<string, string>() })
-  const destination = route?.kind === 'workbench' && !canUseWorkbench ? null : route
+  const destination = (route?.kind === 'workbench' || route?.kind === 'trash') && !canUseWorkbench ? null : route
   const [login, setLogin] = useState(!owner && loc.pathname === '/admin')
   const [sharing, setSharing] = useState<ShareTarget>()
   const canShare = owner && (!device || cloud)
@@ -597,8 +598,21 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   const [online, setOnline] = useState(device || navigator.onLine)
   const [privateBase, setPrivateBase] = useState(true)
   const { outline, chars } = useDocumentStats(draft?.body ?? '', generation)
-  const [reference, setReference] = useState<number | null>(null)
-  const material = useFetch<Note>(reference ? '/api/v1/notes/' + reference : null)
+  const room = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = room.current
+    if (!root) return
+    function stopSideways(event: WheelEvent) {
+      if (!event.deltaX || event.ctrlKey) return
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
+      if (event.target instanceof Element && event.target.closest('select,input[type=range]')) return
+      event.preventDefault()
+    }
+    root.addEventListener('wheel', stopSideways, {passive:false})
+    return () => root.removeEventListener('wheel', stopSideways)
+  }, [!!draft, !!place])
+  const [panes, setPanes] = useState([1])
+  const nextPane = useRef(2)
   const backup = () => (device && !localFiles ? localStorage : sessionStorage)
   useEffect(() => {
     if (localFiles) window.chrome?.webview?.postMessage(dirty ? 'local:dirty' : 'local:clean')
@@ -951,11 +965,13 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     return () => { active = false }
   }, [loc, dirty, saving])
 
-  async function browseFolder(command: 'pick' | 'parent' | `child:${number}`) {
+  async function browseFolder(command: 'restore-file' | 'trash-file' | 'undo-save' | 'pick' | 'parent' | `child:${number}`) {
     if (busy || composing || recovery || !(await canSwitch())) return
     setLoadingNote(true)
     try {
       const { changeDirectory } = await import('./localFolder')
+      if (command === 'undo-save' && !confirm('恢复上一次保存之前的文件内容？')) return
+      if (command === 'trash-file' && !confirm('将当前文件移到同目录的 .notes-trash 文件夹？')) return
       const next = await changeDirectory(command)
       if (!next) return
       setDraft(null)
@@ -1413,7 +1429,71 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
   }, [hasChanges, dirty, saving, uploading, copying, draftKey, draft, composing, loadingNote, conflict, recovery, meta])
 
-  async function remove(id = draft?.id) {
+  const binKey = storageKey('recycle')
+  const [bin, setBin] = useState<Note[]>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem(binKey) || '[]')
+      return Array.isArray(cached) ? cached.filter(item => item && typeof item.body === 'string') : []
+    } catch { return [] }
+  })
+  type Undo = TreeChange | {kind:'layout'; apply:() => void} | {kind:'books'; paths:string[]} | {kind:'copy'; id:number; version:string}
+  const [history, setHistory] = useState<Undo[]>([])
+  const inverse = history.at(-1)
+  function remember(step: Undo) {
+    setHistory(previous => [...previous.slice(-29), step])
+  }
+  async function undoFile() {
+    if (!inverse || busy || saving || deleting) return
+    if (inverse.kind === 'layout') {
+      inverse.apply()
+    } else if (inverse.kind === 'books') {
+      setBooks(inverse.paths)
+    } else if (inverse.kind === 'copy') {
+      const copy = notes.find(n => n.id === inverse.id)
+      if (!copy || copy.updatedAt !== inverse.version || unsaved.has(copy.id)) {
+        toast('副本已变更，无法撤销复制')
+        return
+      }
+      await remove(copy.id, true)
+      return
+    } else {
+      if (inverse.kind === 'move' && typeof inverse.key === 'string' && paths.includes(inverse.path)) {
+        toast('原位置已有同名笔记本')
+        return
+      }
+      if (!await changeTree(inverse, true)) return
+    }
+    setHistory(previous => previous.slice(0, -1))
+  }
+  async function clearBinItem(item: Note) {
+    if (!await askPurge(item.title)) return
+    try { storeBin(bin.filter(n => n !== item)) }
+    catch (err) { toast(err instanceof Error ? err.message : '无法清除副本') }
+  }
+  function storeBin(next: Note[]) {
+    try {
+      if (next.length) localStorage.setItem(binKey, JSON.stringify(next))
+      else localStorage.removeItem(binKey)
+    }
+    catch { throw new Error('本机回收站空间不足，操作已中止，请先清理旧副本') }
+    setBin(next)
+  }
+  async function restore(item: Note) {
+    if (saving || deleting || !owner || localFiles) return
+    setDeleting(true)
+    try {
+      const payload = notePayload(
+        { ...item, visibility: 'private', tags: labels(item.tags), body: item.body ?? '' },
+        volume(item), session?.notebooks,
+      )
+      await api('/api/v1/admin/notes', { method: 'POST', body: JSON.stringify(payload) })
+      storeBin(bin.filter(n => n.id !== item.id))
+      list.reload()
+      toast('已恢复为私密笔记')
+    } catch (e) { setError(e instanceof Error ? e.message : '恢复失败') }
+    finally { setDeleting(false) }
+  }
+  async function remove(id = draft?.id, undoCopy = false) {
     if (!owner || localFiles || !id || busy || recovery || composing) return
     const active = id === draft?.id
     const note = notes.find(n => n.id === id)
@@ -1422,11 +1502,24 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     const name = active ? draft.title : note.title
     setSaving(true)
     try {
-      if (!await askDelete(name, unsaved.has(id))) return
+      if (!undoCopy && !await askDelete(name, unsaved.has(id))) return
       setDeleting(true)
-      await api(`/api/v1/admin/notes/${id}`, {
-        method: 'DELETE', headers: { 'If-Match': JSON.stringify(version) },
-      })
+      const original = await api<Note>('/api/v1/notes/' + id + '?raw=1')
+      if (original.body === undefined) throw new Error('无法读取正文，请重试')
+      const snapshot = active ? {
+        ...original, title: draft.title, body: draft.body, notebook: draft.path, tags: draft.tags, pinned: draft.pinned,
+      } : original
+      const nextBin = [snapshot, ...bin.filter(n => n.id !== id)]
+      storeBin(nextBin)
+      try {
+        await api(`/api/v1/admin/notes/${id}`, {
+          method: 'DELETE', headers: { 'If-Match': JSON.stringify(version) },
+        })
+      } catch (err) {
+        storeBin(bin)
+        throw err
+      }
+      setHistory(previous => previous.filter(step => step.kind !== 'copy' || step.id !== id))
       if (pending.has(id)) {
         const next = new Map(pending)
         next.delete(id)
@@ -1442,11 +1535,10 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           setError('')
         } else newDocument(blankDocument(), false)
       }
-      if (reference === id) setReference(null)
       setTrail(prev => prev.filter(n => n !== id))
       setFuture(prev => prev.filter(n => n !== id))
       if (list.data) list.setData({ notes: notes.filter(n => n.id !== id), total: list.data.total - 1 })
-      toast('已删除')
+      toast('已移入本机回收站')
       list.reload()
     } catch (err) {
       setPanel(null)
@@ -1582,11 +1674,6 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     () => new Map(notes.map((note) => [note.title.trim().toLowerCase(), { id: note.id, title: note.title }])),
     [notes],
   )
-  const previewBody = useMemo(
-    () => (draft && study && reference === draft.id ? previewWikiLinks(draft.body, titles) : ''),
-    [study, reference, draft?.id, draft?.body, titles],
-  )
-
   useEffect(() => {
     function close(e: Event) {
       if (!(e.target instanceof Element)) return
@@ -1744,6 +1831,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
   function forgetEmpty(path: string) {
     if (typeof path !== 'string' || path === inbox || notes.some((n) => within(volume(n), path))) return
     const next = extras.filter((p) => !within(p, path))
+    remember({kind:'books', paths:extras})
     setBooks(next)
     if (place?.kind === 'volume' && place.value && within(place.value, path)) go({ kind: 'all' })
     toast('已移除空笔记本')
@@ -1761,6 +1849,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
       toast('名称无效，最多 5 层、共 ' + max + ' 字，用 / 分隔')
       return
     }
+    if (!moveDraft && !paths.includes(clean)) remember({kind:'books', paths:extras})
     setBooks(Array.from(new Set([...extras, clean])))
     if (moveDraft) {
       if (draft) organize({ path: clean })
@@ -1778,7 +1867,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     setPanel(null)
     treeRef.current?.moveDraft(draft.path)
   }
-  async function changeTree(change: TreeChange): Promise<boolean> {
+  async function changeTree(change: TreeChange, undo = false): Promise<boolean> {
     if (!owner || localFiles || saving || uploading || loadingNote || deleting) return false
     let clean = !dirty
     // Flush a pending private draft first so the tree change doesn't race its autosave.
@@ -1788,7 +1877,16 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     }
     const folder = typeof change.key === 'string' ? change.key : ''
     const path = change.kind === 'move' ? change.path : ''
+    if (folder && path && !undo && paths.includes(path)) {
+      toast('目标位置已有同名笔记本')
+      return false
+    }
     const targets = notes.filter(n => folder ? within(volume(n), folder) : n.id === change.key)
+    if (!targets.length && folder && path && extras.some(p => within(p,folder))) {
+      if (!undo) remember({ kind: 'move', key: path, path: folder })
+      setBooks(extras.map(p => rebase(p,folder,path)))
+      return true
+    }
     if (!targets.length) {
       toast(folder ? '笔记本为空' : '笔记已不存在')
       return false
@@ -1804,6 +1902,14 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
     setSaving(true)
     try {
       const saved = await saveTreeChange(change, targets, session ?? { signedIn: true, owner: true })
+      const before = targets[0]
+      if (!undo) {
+        if (change.kind === 'rename') remember({ ...change, title: before.title })
+        if (change.kind === 'star') remember(change)
+        if (change.kind === 'move') remember({ kind: 'move', key: folder ? path : before.id, path: folder || volume(before) })
+        if (change.kind === 'duplicate') remember({ kind: 'copy', id: saved[0].id, version: saved[0].updatedAt })
+      }
+      if (folder && path) setBooks(extras.map(p => rebase(p,folder,path)))
       const map = new Map(saved.map(n => [n.id, n]))
       if (list.data) {
         list.setData({
@@ -2009,7 +2115,6 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         label="对照阅读"
         active={study}
         action={() => {
-          if (!reference) setReference(notes.find((n) => n.id !== draft?.id)?.id ?? null)
           setStudy(!study)
         }}
       />
@@ -2096,8 +2201,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         <div className="identity">
           <button
             aria-label={owner ? brand + ' Pro' : brand}
-            title="全部笔记"
-            onClick={() => go({ kind: 'all' })}
+            title={canUseWorkbench ? '工作台' : '全部笔记'}
+            onClick={() => go(canUseWorkbench ? { kind: 'workbench' } : { kind: 'all' })}
           >
             <img alt="" src="/brand-mark.svg" />
             <span className="notes-wordmark" aria-hidden="true" />
@@ -2137,7 +2242,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
           files={<>
             <div className="rail-scroll" key={directory?.folder}>
               <nav>
-                {sections.filter(s => s.kind !== 'all' && (canUseWorkbench || s.kind !== 'workbench')).map((s) => (
+                {sections.filter(s => !['recent', 'all'].includes(s.kind) && (canUseWorkbench || !['workbench', 'trash'].includes(s.kind))).map((s) => (
                   <button
                     key={s.kind}
                     className={place?.kind === s.kind ? 'here' : ''}
@@ -2145,6 +2250,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   >
                     <Ink name={s.icon} />
                     {s.label}
+                    {s.kind === 'trash' && !!bin.length && <small>{bin.length}</small>}
                   </button>
                 ))}
               </nav>
@@ -2152,13 +2258,16 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                 <button onClick={list.reload}>加载失败 · 重试</button>
               ) : localFiles ? (
                 directory && (
-                  <LocalTree
+                  <LocalTree key={directory.folder}
                     notes={notes}
                     paths={paths}
                     current={place ? null : draft?.id}
                     unsaved={unsaved}
                     folder={directory.folder}
                     hasParent={directory.hasParent}
+                    fileAction={command => void browseFolder(command)}
+                    canRestore={!!directory.recoverable}
+                    canUndo={!!draft?.id && !!meta && !dirty}
                     busy={busy || saving || uploading || loadingNote || deleting || !!recovery}
                     open={visit}
                     parent={() => void browseFolder('parent')}
@@ -2166,6 +2275,10 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   />
                 )
               ) : (
+                <>
+                {inverse && <div className="file-actions">
+                  <button title="文件树中可按 Ctrl+Z" disabled={busy || saving} onClick={() => void undoFile()}>撤销操作</button>
+                </div>}
                 <Tree
                   ref={treeRef}
                   notes={notes}
@@ -2178,6 +2291,8 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   create={canEditTree ? startNew : undefined}
                   max={session?.notebooks ? 120 : 22}
                   busy={busy || saving || uploading || loadingNote || deleting}
+                  recordLayout={apply => remember({kind:'layout',apply})}
+                  undoFile={() => void undoFile()}
                   change={changeTree}
                   remove={(key) => (typeof key === 'string' ? forgetEmpty(key) : void remove(key))}
                   fileAt={fileAt}
@@ -2186,6 +2301,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                   search={openSearch}
                   share={canShare ? id => void openShare(id) : undefined}
                 />
+                </>
               )}
             </div>
 
@@ -2438,7 +2554,26 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
             )}
           </div>
         )}
-        {place?.kind === 'workbench' ? (
+        {place?.kind === 'trash' ? (
+          <div className="index-scroll">
+            <section className="index-page recycle-page">
+              <div className="index-title"><h1>回收站</h1><small>{bin.length} 篇</small></div>
+              <p>已删除的副本保存在本机，恢复后将成为私密笔记。</p>
+              {bin.length > 0 ? bin.map(item => (
+                <article className="index-row" key={item.id}>
+                  <Ink name="page" size={18}/>
+                  <span>
+                    <strong>{item.title || '未命名'}</strong>
+                    <small>{item.summary || volume(item)}</small>
+                  </span>
+                  <span>{volume(item)}</span>
+                  <button disabled={saving || deleting} onClick={() => void restore(item)}>恢复</button>
+                  <button disabled={saving || deleting} aria-label="永久删除" title="永久删除" onClick={() => void clearBinItem(item)}><Ink name="trash" size={16}/></button>
+                </article>
+              )) : <div className="recycle-empty"><Ink name="trash" size={36}/>回收站为空</div>}
+            </section>
+          </div>
+        ) : place?.kind === 'workbench' ? (
           <Workbench {...props} profile={session?.profile} saveButton={captureSave} capture={capture} setCapture={setCapture} search={openSearch} notebooks={session?.notebooks}
             reload={list.reload} busy={busy || list.loading || !list.data} pending={unsaved}
             notify={toast} />
@@ -2459,6 +2594,7 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
         {draft && (
           <div
             className={'reading-room' + (study ? ' compare' : '')}
+            ref={room}
             hidden={!!place}
             inert={loadingNote || uploading || deleting || closing || !!closeTarget || !!recovery}
           >
@@ -2519,38 +2655,21 @@ export default function Desk({ theme, toggleTheme }: { theme: string; toggleThem
                 )}
               </Suspense>
             </article>
-            {study && (
-              <aside className="reference">
-                <header>
-                  <Ink name="split" />
-                  <select
-                    aria-label="选择参考笔记"
-                    value={reference ?? ''}
-                    onChange={(e) => setReference(Number(e.target.value) || null)}
-                  >
-                    <option value="">选择参考笔记</option>
-                    {notes.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.title}
-                      </option>
-                    ))}
-                  </select>
-                  <IconButton name="close" label="关闭对照" action={() => setStudy(false)} />
-                </header>
-                <div key={reference} className="reference-scroll">
-                  {material.loading
-                    ? <Loading>正在读取笔记</Loading>
-                    : material.error || (
-                        <Suspense fallback={<Loading>正在排版</Loading>}>
-                          <Markdown
-                            body={reference === draft.id ? previewBody : material.data?.body || ''}
-                            preview
-                          />
-                        </Suspense>
-                      )}
-                </div>
-              </aside>
-            )}
+            {study && panes.map(key => <ComparePane key={key} paneId={key}
+              reorder={from => setPanes(prev => {
+                if (from === key || !prev.includes(from)) return prev
+                const next = prev.filter(id => id !== from)
+                next.splice(prev.indexOf(key),0,from)
+                return next
+              })}
+              notes={notes} active={draft.id ?? undefined}
+              editable={owner} notebooks={session?.notebooks} reload={list.reload}
+              render={body => <Suspense fallback={<Loading>正在排版</Loading>}><Markdown body={previewWikiLinks(body,titles)} preview /></Suspense>}
+              add={() => { const id = nextPane.current++; setPanes(prev => [...prev,id])
+                requestAnimationFrame(() => room.current?.lastElementChild?.scrollIntoView({inline:'nearest',block:'nearest'})) }}
+              close={() => panes.length === 1 ? setStudy(false) : setPanes(prev => prev.filter(id => id !== key))}
+            />)}
+
           </div>
         )}
         {!place && draft && (

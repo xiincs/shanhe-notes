@@ -12,6 +12,7 @@ import './motion.css'
 
 import './reading.css'
 import './phone.css'
+import './polish.css'
 
 if (import.meta.env.PROD && import.meta.env.MODE !== 'device' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

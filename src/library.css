@@ -2,7 +2,7 @@
   --rail: min(40vw, var(--library-width, clamp(236px, 19vw, 296px)));
   --row: 28px;
   --bar: 36px;
-  --status: 29px;
+  --status: 25px;
   --gutter: 10px;
   display: flex;
   height: 100dvh;

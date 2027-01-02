@@ -77,26 +77,47 @@ export async function makePdf(copy: HTMLElement, title: string) {
     const rect = el.getBoundingClientRect()
     return { el, top: rect.top - origin.top, bottom: rect.bottom - origin.top }
   })
+  let batch = document.createElement('canvas')
+  let batchTop = -1
+  let batchEnd = -1
   for (let i = 0; i < starts.length; i++) {
     const top = starts[i]
     const end = starts[i + 1] ?? Math.max(1, copy.scrollHeight)
-    const first = Math.max(0, blocks.findIndex(b => b.bottom >= top) - 1)
-    let last = blocks.length - 1
-    while (last > first && blocks[last - 1].top >= end) last--
-    const skip = new Set(blocks.filter((_, j) => j < first || j > last).map(b => b.el))
-    const canvas = await html2canvas(copy, {
-      y: top, height: end - top, scale: 2, backgroundColor: '#fff', logging: false, useCORS: true,
-      ignoreElements: el => skip.has(el) || (el.parentElement === copy.parentElement && el !== copy),
-      onclone: (_, root) => {
-        const body = root.querySelector<HTMLElement>(':scope > .notes-markdown')
-        if (!first || !body?.firstElementChild) return
-        const offset = body.firstElementChild.getBoundingClientRect().top - root.getBoundingClientRect().top
-        body.style.position = 'relative'
-        body.style.top = (blocks[first].top - offset) + 'px'
-      },
-    })
+    if (top >= batchEnd) {
+      batch.width = batch.height = 0
+      batchTop = top
+      batchEnd = end
+      for (let j = i + 1; j < Math.min(i + 4, starts.length); j++) {
+        const bottom = starts[j + 1] ?? copy.scrollHeight
+        if ((bottom - top) * copy.scrollWidth > 3000000 || bottom - top > 7200) break
+        batchEnd = bottom
+      }
+      const first = Math.max(0, blocks.findIndex(b => b.bottom >= top) - 1)
+      let last = blocks.length - 1
+      while (last > first && blocks[last - 1].top >= batchEnd) last--
+      const skip = new Set(blocks.filter((_, j) => j < first || j > last).map(b => b.el))
+      batch = await html2canvas(copy, {
+        y: top, height: batchEnd - top, scale: 1.5, backgroundColor: '#fff', logging: false, useCORS: true,
+        ignoreElements: el => skip.has(el) || (el.parentElement === copy.parentElement && el !== copy),
+        onclone: (_, root) => {
+          const body = root.querySelector<HTMLElement>(':scope > .notes-markdown')
+          if (!first || !body?.firstElementChild) return
+          const offset = body.firstElementChild.getBoundingClientRect().top - root.getBoundingClientRect().top
+          body.style.position = 'relative'
+          body.style.top = (blocks[first].top - offset) + 'px'
+        },
+      })
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = batch.width
+    canvas.height = Math.max(1, Math.round((end - batchTop) * 1.5) - Math.round((top - batchTop) * 1.5))
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(batch, 0, -Math.round((top - batchTop) * 1.5))
+    if (end === batchEnd) batch.width = batch.height = 0
     if (i) pdf.addPage()
-    pdf.addImage(canvas, 'PNG', pad, pad, width, width * canvas.height / canvas.width)
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', pad, pad, width, width * canvas.height / canvas.width)
     canvas.width = canvas.height = 0
     pdf.setTextColor('#627186').setFontSize(9).text((i + 1) + ' / ' + starts.length, 105, 288, { align: 'center' })
     for (const { rect, target } of links) {

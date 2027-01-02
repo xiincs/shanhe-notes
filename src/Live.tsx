@@ -163,7 +163,7 @@ class Typeset extends WidgetType {
     if (pool && match >= 0) return pool.splice(match, 1)[0].node
     const node = document.createElement(this.inline ? 'span' : 'div')
     node.className = this.inline ? 'typeset inline' : 'typeset'
-    const equation = !this.inline && this.text.startsWith('$$')
+    const equation = this.text.startsWith('$')
     const diagram = diagramHeader.test(this.text.split('\n', 1)[0])
     const kind = detailsStart.test(this.text) ? '折叠块' : diagram ? 'Mermaid' : this.text.startsWith('$') ? '公式' :
       imageStart.test(this.text) ? '图片' : this.text.includes('|') ? '表格' : ''
@@ -189,7 +189,7 @@ class Typeset extends WidgetType {
       if (action === 'select') return node.focus({ preventScroll: true })
       if (action === 'edit') {
         if (equation) {
-          const offset = value.startsWith('$$\n') ? 3 : 2
+          const offset = this.inline ? 1 : value.startsWith('$$\n') ? 3 : 2
           view.dispatch({ selection: { anchor: from + offset }, scrollIntoView: true })
           view.focus()
           return
@@ -684,6 +684,7 @@ function layout(view: EditorView) {
         )
           node = node.parent
         if (node.parent) continue
+        if (m[3] && state.selection.main.head > start && state.selection.main.head < end) continue
         if (m[3]) hide(start, end, new Typeset(m[0], true))
         else {
           const label = m[2] || m[1]
@@ -703,6 +704,9 @@ function layout(view: EditorView) {
         if (name.startsWith('ATXHeading') || name.startsWith('SetextHeading')) {
           mark('h' + name.slice(-1), from, to)
           line('heading heading-' + name.slice(-1), first.from)
+          // Earlier HTML pastes escaped numbered headings as "## 1\. Title".
+          const number = /^(?:#{1,6}\s+)?(?:\*\*)?\d+(?=\\\.\s)/.exec(state.sliceDoc(from, first.to))
+          if (number) hide(from + number[0].length, from + number[0].length + 1)
         }
         if (name === 'FencedCode') {
           const end = state.doc.lineAt(to).number
@@ -800,7 +804,7 @@ const inline = ViewPlugin.define(
   (view) => ({
     ranges: layout(view),
     update(u) {
-      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state) ||
+      if (u.selectionSet || u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state) ||
           u.startState.field(blocks).editing !== u.state.field(blocks).editing)
         this.ranges = layout(u.view)
     },

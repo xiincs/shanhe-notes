@@ -49,8 +49,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             await view.ExecuteScriptAsync("indexedDB.open('shanhe-local-library').onsuccess=e=>{let st=e.target.result.transaction('media').objectStore('media');st.count().onsuccess=x=>window.count=x.target.result;};document.querySelectorAll('.typeset img').forEach(i=>{i.loading='eager';i.decode()})");
             await System.Threading.Tasks.Task.Delay(1000);
             File.WriteAllText("timing.json", new JavaScriptSerializer().Serialize(new long[]{ webStart, webReady, painted, revealed ? 1 : 0 }));
-            string result = await view.ExecuteScriptAsync(@"[document.title,document.querySelectorAll('.outline-jump').length,document.querySelector('.typeset img')?.naturalWidth,document.querySelector('[aria-label=保存笔记]')?.innerText,document.querySelector('.warning')?.innerText,window.count]");
-            File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "result.json"), result);
+            string smokeResult = await view.ExecuteScriptAsync(@"[document.title,document.querySelectorAll('.outline-jump').length,document.querySelector('.typeset img')?.naturalWidth,document.querySelector('[aria-label=保存笔记]')?.innerText,document.querySelector('.warning')?.innerText,window.count]");
+            File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "result.json"), smokeResult);
             var initialBounds = Bounds;
             var workArea = Screen.FromHandle(Handle).WorkingArea;
             File.WriteAllText("bounds.json", new JavaScriptSerializer().Serialize(new Rectangle[]{ workArea, initialBounds }));
@@ -73,6 +73,34 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     ''')
     code = code.replace('MessageBox.Show("无法启动山河笔记。请检查 WebView2 运行时和程序目录。\\n" + ex.Message);','Console.WriteLine(ex); Environment.Exit(1);')
     code = code.replace('MessageBox.Show("无法导入文件。\\n"+ex.Message,"山河笔记");','Console.WriteLine(ex); Environment.Exit(1);')
+    if sys.argv[2:] == ['--svg']:
+        # Operate only on throwaway documents inside the isolated smoke host.
+        code = code.replace('File.WriteAllText("bounds.json",', r'''
+            var sampleDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "smoke-files");
+            Directory.CreateDirectory(sampleDir);
+            var firstFile = Path.Combine(sampleDir, "first.md");
+            var secondFile = Path.Combine(sampleDir, "second.md");
+            File.WriteAllText(firstFile, "old");
+            File.WriteAllText(secondFile, "base");
+            ScanFolder(sampleDir, firstFile);
+            LocalCommand("select:" + siblings.IndexOf(firstFile));
+            LocalCommand("peer:" + siblings.IndexOf(secondFile));
+            LocalCommand("side:" + siblings.IndexOf(secondFile) + ":other:line");
+            if (File.ReadAllText(secondFile) != "other:line" || currentFile != firstFile)
+                throw new IOException("Side pane overwrote the active file.");
+            LocalCommand("save:new");
+            if (File.ReadAllText(firstFile) != "new") throw new IOException("Save failed.");
+            ChangeDocument("undo-save");
+            if (File.ReadAllText(firstFile) != "old") throw new IOException("Undo failed.");
+            LocalCommand("select:" + siblings.IndexOf(firstFile));
+            ChangeDocument("trash-file");
+            if (File.Exists(firstFile)) throw new IOException("Trash failed.");
+            recycled.Clear();
+            ScanFolder(sampleDir, null);
+            ChangeDocument("restore-file");
+            if (File.ReadAllText(firstFile) != "old") throw new IOException("Restore failed.");
+            File.WriteAllText("native-actions.txt", "ok");
+            File.WriteAllText("bounds.json",''')
     (work/'Smoke.cs').write_text(code,encoding='utf8')
     subprocess.run([csc,'/nologo','/target:exe','/platform:x64','/codepage:65001','/out:Smoke.exe',
         '/reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll',
@@ -85,6 +113,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             shutil.copyfile(root/'public/brand.svg', work/'chart.svg')
             args = [doc]
         subprocess.run([work/'Smoke.exe',*args],cwd=work,timeout=30,check=True)
+        if sys.argv[2:] == ['--svg']:
+            assert (work/'native-actions.txt').is_file(), 'The local file operation check did not run'
+            print('PASS: native compare, save, undo, delete and restore')
         assert (work/'library.txt').exists(), 'Library window did not show connection panel'
         assert (work/'restored-library.txt').exists(), 'Second click did not restore the original library'
         info = json.loads((work/'result.json').read_text('utf8'))

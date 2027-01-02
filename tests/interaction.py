@@ -189,6 +189,9 @@ def exercise(page):
     expect(dialog.locator('.primary')).to_be_focused()
     assert dialog.evaluate('d => d.scrollWidth <= d.clientWidth')
     page.get_by_role('button', name='放弃修改').click()
+    expect(page.locator('.wb')).to_be_visible()
+    page.get_by_label('切换笔记库', exact=True).tap()
+    page.locator('.rail nav button').filter(has_text='全部笔记').tap()
     expect(page.locator('.index-row')).to_have_count(len(NOTES))
 
 

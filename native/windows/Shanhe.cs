@@ -504,12 +504,35 @@ internal sealed class Shanhe : Form
         var fileFolders = new List<string>();
         CollectFiles(folder, "", 0, folders, treeFiles, fileFolders);
         // Commit only after enumeration succeeds, so failed navigation keeps the editor intact.
+        if (currentFolder != folder || recycled.Count == 0) {
+            var backups = new List<FileInfo>();
+            foreach (var basePath in System.Linq.Enumerable.Concat(new [] { folder }, folders.ConvertAll(f => Path.Combine(folder, f)))) {
+                var trash = new DirectoryInfo(Path.Combine(basePath, ".notes-trash"));
+                if (!trash.Exists || (trash.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                try {
+                    foreach (var file in trash.EnumerateFiles()) {
+                        if (backups.Count >= MaxTreeEntries) break;
+                        if (IsMarkdown(file.Name) && Regex.IsMatch(file.Name, @"^[0-9a-f]{32}-.+") &&
+                            (file.Attributes & FileAttributes.ReparsePoint) == 0)
+                            backups.Add(file);
+                    }
+                } catch (UnauthorizedAccessException) {} catch (IOException) {}
+            }
+            recycled.Clear();
+            backups.Sort((a,b) => a.CreationTimeUtc.CompareTo(b.CreationTimeUtc));
+            foreach (var item in backups) {
+                var name = item.Name.Substring(33);
+                if (name == Path.GetFileName(name) && IsMarkdown(name))
+                    recycled.Push(Tuple.Create(Path.Combine(item.Directory.Parent.FullName, name),item.FullName));
+            }
+        }
         currentFolder = folder;
         directories = children;
         currentFile = null;
         pendingOriginals.Clear();
         original = null;
         imageToken = null;
+        sideVersions.Clear();
         siblings.Clear();
         siblings.AddRange(treeFiles);
         int index = -1;
@@ -520,7 +543,7 @@ internal sealed class Shanhe : Form
         var files = new List<object>();
         for (int i = 0; i < treeFiles.Count; i++)
             files.Add(new { name = Path.GetFileName(treeFiles[i]), folder = fileFolders[i] });
-        Reply(new { folder, hasParent = parent != null, directories = children.ConvertAll(Path.GetFileName),
+        Reply(new { folder, recoverable = recycled.Count > 0, hasParent = parent != null, directories = children.ConvertAll(Path.GetFileName),
             names = paths.ConvertAll(Path.GetFileName), folders, files, selected = index });
     }
 
@@ -586,8 +609,95 @@ internal sealed class Shanhe : Form
         Reply(new { imagePath = "assets/" + file, imageToken });
     }
 
+    // Only operate on paths enumerated in this folder session.
+    readonly Stack<Tuple<string,string>> recycled = new Stack<Tuple<string,string>>();
+    string undoPath;
+    byte[] undoBytes;
+
+    void ChangeDocument(string cmd) {
+        if (localDirty || currentFolder == null) throw new IOException("请先保存修改。");
+        if (cmd == "restore-file") {
+            while (recycled.Count > 0 && !File.Exists(recycled.Peek().Item2)) recycled.Pop();
+            if (recycled.Count == 0) throw new IOException("回收站中没有可恢复文件。");
+            var pair = recycled.Peek();
+            if (File.Exists(pair.Item1)) throw new IOException("原位置已有同名文件，回收站副本已保留。");
+            if ((File.GetAttributes(Path.GetDirectoryName(pair.Item2)) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("回收站路径已更改。");
+            ReadMarkdown(pair.Item2);
+            File.Move(pair.Item2, pair.Item1);
+            recycled.Pop();
+            ScanFolder(currentFolder, pair.Item1);
+            return;
+        }
+        if (currentFile == null || !siblings.Contains(currentFile) || original == null)
+            throw new IOException("请先打开本地文件。");
+        if (!System.Linq.Enumerable.SequenceEqual(original, ReadMarkdown(currentFile)))
+            throw new IOException("文件已被外部修改，请重新扫描。");
+        if (cmd == "undo-save") {
+            if (undoPath != currentFile || undoBytes == null)
+                throw new IOException("此文件没有可撤销的保存记录。");
+            var temp = Path.Combine(Path.GetDirectoryName(currentFile), Path.GetRandomFileName());
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write)) {
+                try { stream.Write(undoBytes, 0, undoBytes.Length); }
+                catch { stream.Dispose(); File.Delete(temp); throw; }
+            }
+            try {
+                if (!System.Linq.Enumerable.SequenceEqual(original, ReadMarkdown(currentFile)))
+                    throw new IOException("文件已在其他程序中修改，无法撤销。");
+                File.Replace(temp, currentFile, null);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+            undoBytes = null;
+            ScanFolder(currentFolder, currentFile);
+            return;
+        }
+        var trash = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(currentFile), ".notes-trash"));
+        if ((trash.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("回收站目录不能为链接。");
+        var backup = Path.Combine(trash.FullName, Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(currentFile));
+        File.Move(currentFile, backup);
+        recycled.Push(Tuple.Create(currentFile, backup));
+        ScanFolder(currentFolder, null);
+    }
+
+    // Side-by-side editors must not change the primary document or its image token.
+    readonly Dictionary<string,byte[]> sideVersions = new Dictionary<string,byte[]>();
+    void SaveSide(string cmd) {
+        int start = cmd.IndexOf(':', 5);
+        if (start < 0) throw new IOException("无效的文件请求。");
+        string path = siblings[int.Parse(cmd.Substring(5, start - 5))];
+        byte[] observed;
+        if (path == currentFile || pendingOriginals.ContainsKey(path) ||
+            !sideVersions.TryGetValue(path, out observed) ||
+            !System.Linq.Enumerable.SequenceEqual(observed, ReadMarkdown(path)))
+            throw new IOException("文件已更改，请重新打开后再保存。");
+        var encoding = new UTF8Encoding(false, true);
+        var previous = encoding.GetString(observed);
+        var ending = previous.Contains("\r\n") ? "\r\n" : previous.Contains("\r") ? "\r" : "\n";
+        var text = cmd.Substring(start + 1).Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", ending);
+        var data = encoding.GetBytes((previous.StartsWith("\uFEFF", StringComparison.Ordinal) ? "\uFEFF" : "") + text);
+        if (data.Length > 8 * 1024 * 1024) throw new IOException("文件超过 8 MB。");
+        var tmp = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
+        using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write)) {
+            try { stream.Write(data, 0, data.Length); }
+            catch { stream.Dispose(); File.Delete(tmp); throw; }
+        }
+        try {
+            if (!System.Linq.Enumerable.SequenceEqual(observed, ReadMarkdown(path)))
+                throw new IOException("文件已被外部修改，请重新打开。");
+            File.Replace(tmp, path, null);
+        } finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        undoPath = path;
+        undoBytes = observed;
+        sideVersions[path] = data;
+        Reply(new { saved = true });
+    }
+
     void LocalCommand(string cmd) {
         try {
+            if (cmd == "trash-file" || cmd == "restore-file" || cmd == "undo-save") {
+                ChangeDocument(cmd);
+                return;
+            }
             if (cmd.StartsWith("image:")) { StoreDocumentImage(cmd.Substring(6)); return; }
             if (cmd.StartsWith("asset:")) {
                 // Reuse the active document's image-only, no-reparse-point boundary.
@@ -658,6 +768,8 @@ internal sealed class Shanhe : Form
                         throw new IOException("文件已被外部修改，请先复制草稿，再重新打开。");
                     File.Replace(temp, currentFile, null);
                 } finally { if (File.Exists(temp)) File.Delete(temp); }
+                undoPath = currentFile;
+                undoBytes = original;
                 original = bytes;
                 pendingOriginals.Remove(currentFile);
                 localDirty = pendingOriginals.Count > 0;
@@ -665,6 +777,17 @@ internal sealed class Shanhe : Form
                 return;
             }
             string path;
+            if (cmd.StartsWith("side:")) { SaveSide(cmd); return; }
+            if (cmd.StartsWith("peer:")) {
+                var peer = siblings[int.Parse(cmd.Substring(5))];
+                var bytes = ReadMarkdown(peer);
+                var text = new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');
+                if (sideVersions.Count >= 12 && !sideVersions.ContainsKey(peer))
+                    sideVersions.Remove(System.Linq.Enumerable.First(sideVersions.Keys));
+                sideVersions[peer] = bytes;
+                Reply(new { body = text });
+                return;
+            }
             if (cmd.StartsWith("read:")) {
                 var bytes = ReadMarkdown(siblings[int.Parse(cmd.Substring(5))]);
                 Reply(new { body = new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF') });

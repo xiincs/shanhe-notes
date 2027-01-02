@@ -50,6 +50,11 @@ type Props = Pick<VolumeProps, 'notes' | 'go' | 'open' | 'create'> & {
 export default function Workbench({ profile, saveButton, capture, setCapture, notes, open, go, create, search, busy, pending, notebooks, reload, notify }: Props) {
   const [agenda, setAgenda] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
+  const books = new Map<string, number>()
+  for (const note of notes) {
+    const path = volume(note).split('/')[0]
+    books.set(path, (books.get(path) ?? 0) + 1)
+  }
   useEffect(() => {
     const observer = new ResizeObserver(([box]) => {
       if (box.contentRect.width > 740) setAgenda(false)
@@ -96,6 +101,22 @@ export default function Workbench({ profile, saveButton, capture, setCapture, no
   const [daily, setDaily] = useState<Note>()
   const [failure, setFailure] = useState('')
   const [offset, setOffset] = useState(0)
+  const [fading, setFading] = useState(false)
+  useEffect(() => {
+    if (!fading) return
+    const timer = window.setTimeout(() => {
+      setOffset(current => current + 1)
+      setFading(false)
+    }, 160)
+    return () => window.clearTimeout(timer)
+  }, [fading])
+  function rotateReview() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setOffset(current => current + 1)
+    } else {
+      setFading(true)
+    }
+  }
   const picker = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLElement>(null)
   const [holding, setHolding] = useState(false)
@@ -170,9 +191,19 @@ export default function Workbench({ profile, saveButton, capture, setCapture, no
   const visible = recent.filter(n => filter === '收藏' ? n.pinned : filter === '收件箱' ? volume(n) === inbox : true)
   if (ascending) visible.reverse()
   const checklistDays = new Set(notes.filter(n => n.title.startsWith('今天待办 · ') && labels(n.tags).includes('每日待办')).map(n => n.title.slice(-10)))
-  const old = recent.filter(n => +now - Date.parse(n.updatedAt) > 86400000 * 7)
-  const pool = old.length ? old : recent.filter(n => n.pinned)
-  const revisit = pool[(Math.floor(+now / 86400000) + offset) % pool.length]
+  const [seed] = useState(() => Math.random().toString(36))
+  const order = (id: number) => {
+    let hash = 2166136261
+    for (const char of seed + id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
+    return hash >>> 0
+  }
+  const pool = recent.map(note => ({ note, rank: order(note.id) }))
+    .sort((a, b) => a.rank - b.rank).map(entry => entry.note)
+  const pageSize = Math.min(2, pool.length)
+  const first = (offset * pageSize) % Math.max(1, pool.length)
+  const slides = Array.from({ length: pageSize }, (_, index) => pool[(first + index) % pool.length])
+
+
   const disabled = busy || saving
   function toggleHome() {
     try {
@@ -251,7 +282,10 @@ export default function Workbench({ profile, saveButton, capture, setCapture, no
             </div>
           </div>
         </header>
-        <section ref={composer} className="wb-quick" onClick={e => {
+        <section onPointerMove={e => {
+          const box = e.currentTarget.getBoundingClientRect()
+          e.currentTarget.style.setProperty('--glow', (e.clientX - box.left) + 'px ' + (e.clientY - box.top) + 'px')
+        }} ref={composer} className="wb-quick" onClick={e => {
           if (e.target === e.currentTarget) e.currentTarget.querySelector('textarea')?.focus()
         }} data-expanded={holding || !!text || !!files.length || undefined} onDrop={e => {
           const images = Array.from(e.dataTransfer.files).filter(isImage)
@@ -289,13 +323,21 @@ export default function Workbench({ profile, saveButton, capture, setCapture, no
         </section>
       </div>
       <div className="wb-columns" data-agenda={agenda || undefined}>
-        <div className="wb-tabs">
-          {['最近编辑', '收藏', '收件箱'].map(name =>
-            <button key={name} aria-pressed={!agenda && filter === name} onClick={() => { setAgenda(false); setFilter(name) }}>{name}</button>)}
-          <button className="wb-agenda" aria-pressed={agenda} onClick={() => setAgenda(true)}>待办</button>
-          <button onClick={() => go(filter === '收件箱' ? {kind:'volume', value: inbox} : {kind: filter === '收藏' ? 'star' : 'recent'})}>
-            全部<Ink name="right" size={12}/>
-          </button>
+        <div className="wb-list-header">
+          <div className="wb-books">
+            {Array.from(books, ([path, count]) =>
+              <button key={path} onClick={() => go({kind:'volume', value:path})}>
+                <Ink name={path === inbox ? 'import' : 'book'} size={15}/><span>{path}</span><small>{count}</small>
+              </button>)}
+          </div>
+          <div className="wb-tabs">
+            {['最近编辑', '收藏', '收件箱'].map(name =>
+              <button key={name} aria-pressed={!agenda && filter === name} onClick={() => { setAgenda(false); setFilter(name) }}>{name}</button>)}
+            <button className="wb-agenda" aria-pressed={agenda} onClick={() => setAgenda(true)}>待办</button>
+            <button onClick={() => go(filter === '收件箱' ? {kind:'volume', value: inbox} : {kind: filter === '收藏' ? 'star' : 'recent'})}>
+              全部<Ink name="right" size={12}/>
+            </button>
+          </div>
         </div>
         <section className="wb-recent">
           <div className="wb-head"><span>名称</span><span>笔记本</span>
@@ -347,13 +389,33 @@ export default function Workbench({ profile, saveButton, capture, setCapture, no
 
             </>}
           </section>
-          {revisit && <section className="wb-review">
-            <h2>值得重温{pool.length > 1 && <button title="换一篇" aria-label="换一篇" onClick={() => setOffset(offset + 1)}><Ink name="refresh" size={16}/></button>}</h2>
-            <button className="wb-excerpt" onClick={() => open(revisit.id)}>
-              <small>{old.length ? age(revisit.updatedAt, now) + ' 编辑' : '来自收藏'}</small>
-              <strong>{revisit.title}</strong>
-              <span>{revisit.summary.replace(/[#*_`>]+/g,'').trim() || volume(revisit)}</span>
-            </button>
+          {!!slides.length && <section className="wb-review" aria-label="值得重温" aria-roledescription="轮播">
+            <h2>
+              值得重温
+              {pool.length > 1 && (
+                <button type="button" onClick={rotateReview}>
+                  <Ink name="refresh" size={15}/>换一换
+                  <i className="wb-timer" aria-hidden="true" key={offset}
+                    onAnimationEnd={rotateReview}/>
+                </button>
+              )}
+            </h2>
+            <div className="wb-slide" data-fading={fading || undefined}>
+              {slides.map(revisit => (
+                <button key={revisit.id} className="wb-excerpt" onClick={() => open(revisit.id)}>
+                  <small className="wb-source">
+                    <Ink name="book" size={14}/>
+                    <span title={volume(revisit)}>{volume(revisit)}</span>
+                  </small>
+                  <strong>{revisit.title}</strong>
+                  <span>{revisit.summary.replace(/[#*_`>]+/g,'').trim() || '暂无摘要'}</span>
+                  <small className="wb-meta">
+                    {age(revisit.updatedAt, now)}编辑
+                    {revisit.pinned && <b>已收藏</b>}
+                  </small>
+                </button>
+              ))}
+            </div>
           </section>}
         </div>
       </div>

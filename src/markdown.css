@@ -147,16 +147,16 @@
 .md-code {
   border-radius: 6px;
   overflow: hidden;
-  background: #0d1117;
-  color: #e5eff2;
+  background: #f6f8fb;
+  color: #23344b;
   font-size: 15px;
 }
 .md-code-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #161b22;
-  color: #c6d9df;
+  background: #edf1f6;
+  color: #516078;
   padding: 4px 14px;
   font-size: 13px;
 }

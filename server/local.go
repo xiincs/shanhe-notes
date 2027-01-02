@@ -14,7 +14,7 @@ type localSnapshot struct {
 }
 
 func (s *memStore) enableLocal(dir string) error {
-	if err := os.MkdirAll(filepath.Join(dir, "media"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0700); err != nil {
 		return err
 	}
 	s.dir = dir
